@@ -20,11 +20,13 @@ Tasks are sticky notes, each day is a rung, and your goals are at the top.
 ## Where your data lives
 
 Notes are always saved in your browser first, so the app works offline.
-When sign-in is switched on (see below), signing in with an email also saves them to your account,
+Signing in with an email (or Google) also saves them to your account,
 and signing in with the same email on any device brings them back. Changes made on two devices are combined.
 You can also download and restore a backup file from **Settings**.
 
-## Switching on sign-in
+## Using your own Firebase project
+
+The live app uses the Firebase project `ladder-9a260`. To run a copy with its own accounts:
 
 1. Create a Firebase project on the free Spark plan and add a web app to it.
 2. In **Authentication**, turn on **Google** and **Email/Password**, and add `thenameischandrashekar.github.io` to the authorised domains.
