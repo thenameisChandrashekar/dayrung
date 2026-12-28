@@ -7,9 +7,30 @@ const META = 'ladder.sync';
 const OVERLAP = 120; // seconds re-read each time, so a slow write from another device is not missed
 
 export const available = !!config;
-export const account = { user: null, status: available ? 'out' : 'off' }; // out, busy, saved, offline, error, expired
+// status: out, busy, saved, offline, error, expired
+export const account = { user: null, status: available ? 'out' : 'off', profile: null, savedAt: null };
+const PROFILE = 'ladder.profile'; // shown straight away on the next visit, before the login is confirmed
 let fb, auth, db, onChange = () => {}, timer, lastSync = 0, running = null, again = false;
 
+function setProfile(user) {
+  if (!user) {
+    account.profile = null;
+    account.savedAt = null;
+    localStorage.removeItem(PROFILE);
+    return;
+  }
+  account.profile = {
+    name: user.displayName || '',
+    email: user.email || '',
+    photo: user.photoURL || '',
+    since: user.metadata.creationTime || '',
+    google: user.providerData.some((p) => p.providerId === 'google.com'),
+  };
+  storeProfile();
+}
+const storeProfile = () => {
+  try { localStorage.setItem(PROFILE, JSON.stringify({ ...account.profile, savedAt: account.savedAt })); } catch { /* only a cache */ }
+};
 const setStatus = (s) => { account.status = s; onChange(false); };
 
 function readMeta() {
@@ -20,6 +41,14 @@ const writeMeta = (m) => localStorage.setItem(META, JSON.stringify(m));
 export function start(callback) {
   onChange = callback;
   if (!available) return;
+  if (readMeta().uid) {
+    account.status = 'busy';
+    try {
+      const { savedAt = null, ...profile } = JSON.parse(localStorage.getItem(PROFILE)) || {};
+      if (profile.email) Object.assign(account, { profile, savedAt });
+    } catch { /* it will be fetched again */ }
+    onChange(false);
+  }
   if (readMeta().uid) connect().catch(() => setStatus('offline'));
   addEventListener('online', () => sync());
   document.addEventListener('visibilitychange', () => {
@@ -44,6 +73,7 @@ export function connect() {
     }
     fb.onAuthStateChanged(auth, (user) => {
       account.user = user;
+      setProfile(user);
       if (!user) return setStatus(readMeta().uid ? 'expired' : 'out');
       claimDevice(user.uid);
       sync();
@@ -83,7 +113,7 @@ export function sync() {
   setStatus('busy');
   const job = () => syncOnce(account.user.uid);
   running = (navigator.locks ? navigator.locks.request('ladder-sync', job) : job())
-    .then(() => { lastSync = Date.now(); setStatus('saved'); return true; })
+    .then(() => { lastSync = Date.now(); account.savedAt = lastSync; if (account.profile) storeProfile(); setStatus('saved'); return true; })
     .catch((e) => {
       console.warn('Backup failed', e);
       setStatus(navigator.onLine && /permission|unauth|quota|exhausted|argument/.test(e.code || '') ? 'error' : 'offline');
@@ -148,23 +178,28 @@ const MESSAGES = {
   'auth/invalid-credential': 'That email and password do not match. If you signed up with Google, use the Google button.',
   'auth/wrong-password': 'That email and password do not match.',
   'auth/user-not-found': 'There is no account with that email yet. Create one instead.',
-  'auth/email-already-in-use': 'That email already has an account. Sign in instead, or use Google if you signed up that way.',
+  'auth/email-already-in-use': 'That email already has an account. Log in instead, or use Google if you signed up that way.',
   'auth/invalid-email': 'Check the email address.',
   'auth/missing-password': 'Enter a password.',
   'auth/weak-password': 'Use a password with at least 6 characters.',
   'auth/too-many-requests': 'Too many tries. Wait a few minutes, or reset your password.',
   'auth/network-request-failed': 'You seem to be offline. Connect and try again.',
   'auth/popup-blocked': 'Your browser blocked the Google window. Allow pop-ups for this site and try again.',
-  'auth/unauthorized-domain': 'Google sign-in is not switched on for this web address yet.',
+  'auth/unauthorized-domain': 'Google login is not switched on for this web address yet.',
 };
 export const explain = (e) =>
-  ['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(e.code) ? '' : MESSAGES[e.code] || 'Sign-in did not work. Try again in a minute.';
+  ['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(e.code) ? '' : MESSAGES[e.code] || 'Logging in did not work. Try again in a minute.';
 
 export const google = () => fb.signInWithPopup(auth, new fb.GoogleAuthProvider());
 export const signIn = (email, password) => fb.signInWithEmailAndPassword(auth, email, password);
 export async function signUp(email, password) {
   const { user } = await fb.createUserWithEmailAndPassword(auth, email, password);
   fb.sendEmailVerification(user).catch(() => {});
+}
+export async function rename(name) {
+  await fb.updateProfile(account.user, { displayName: name });
+  setProfile(account.user);
+  onChange(false);
 }
 export const resetPassword = (email) => fb.sendPasswordResetEmail(auth, email).catch((e) => {
   if (e.code !== 'auth/user-not-found') throw e;
@@ -179,6 +214,7 @@ export async function signOut() {
   S.replaceState({ theme: S.state.theme });
   S.save();
   account.user = null;
+  setProfile(null);
   account.status = 'out';
   onChange(true);
   return true;

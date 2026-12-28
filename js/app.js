@@ -296,18 +296,16 @@ function goalsView() {
     }).join('')}</div>`;
 }
 
-// ---------- Side: the week as a ladder ----------
+// ---------- The week as a ladder on its side ----------
 
 function climb() {
   const now = D.today();
-  const days = D.weekDays(ui.view === 'week' || ui.view === 'day' ? ui.date : now);
-  return `<h2>${days.includes(now) ? 'This week' : `Week of ${D.fmtShort(days[0])}`}</h2>
-    <ol>${days.map((d) => {
-      const p = S.dayProgress(d);
-      const pct = p.total ? (p.done / p.total) * 100 : 0;
-      return `<li class="${d === now ? 'is-today' : ''} ${ui.view === 'day' && d === ui.date ? 'viewing' : ''}">
-        <a href="${link('day', d)}" aria-label="${D.fmtLong(d)}, ${p.done} of ${p.total} done"><span>${D.fmtDow(d)}</span><i style="--p:${pct}%"></i><small>${p.total ? `${p.done}/${p.total}` : ''}</small></a></li>`;
-    }).join('')}</ol>`;
+  return `<ol>${D.weekDays(ui.date).map((d) => {
+    const p = S.dayProgress(d);
+    const pct = p.total ? (p.done / p.total) * 100 : 0;
+    return `<li class="${d === now ? 'is-today' : ''}"><a href="${link('day', d)}" ${d === ui.date ? 'aria-current="date"' : ''} aria-label="${D.fmtLong(d)}, ${p.done} of ${p.total} done">
+      <span>${d === now ? '<em>Today</em>' : D.fmtDow(d)}</span><b>${Number(d.slice(8))}</b><i style="--p:${pct}%"></i></a></li>`;
+  }).join('')}</ol>`;
 }
 
 // ---------- Render ----------
@@ -320,16 +318,21 @@ function render() {
   const typing = [...document.querySelectorAll('form.step')].filter((f) => f.elements.title.value && f !== submitted)
     .map((f) => [f.dataset.goal, f.elements.title.value]);
   const typingIn = document.activeElement?.closest?.('form.step')?.dataset.goal;
-  const active = document.activeElement?.closest?.('#view [data-act]');
+  const active = document.activeElement?.closest?.('#view [data-act], #headline [data-act]');
   const refocus = active && { ...active.dataset };
   document.documentElement.dataset.theme = S.state.theme;
   document.title = ui.view === 'day' ? 'Ladder' : `${VIEWS[ui.view]} | Ladder`;
   $('#nav').innerHTML = Object.entries(VIEWS)
     .map(([k, label]) => `<a href="#${k}" ${k === ui.view ? 'aria-current="page"' : ''}>${label}</a>`).join('');
+  $('#climb').hidden = ui.view !== 'day'; // the other pages show their own dates
   $('#climb').innerHTML = climb();
   $('#quick').hidden = ['habits', 'goals'].includes(ui.view);
   $('#view').className = `view-${ui.view}`;
-  $('#view').innerHTML = RENDER[ui.view]();
+  // Every page starts with its own heading, which sits beside the quick-add box
+  const page = RENDER[ui.view]();
+  const cut = page.indexOf('</header>') + 9;
+  $('#headline').innerHTML = page.slice(0, cut);
+  $('#view').innerHTML = page.slice(cut);
   for (const f of document.querySelectorAll('form.step')) {
     const kept = typing.find(([g]) => g === f.dataset.goal);
     if (kept) f.elements.title.value = kept[1];
@@ -339,7 +342,7 @@ function render() {
   hint();
   // Keep keyboard focus on the same control after the list redraws
   if (refocus) {
-    [...document.querySelectorAll(`#view [data-act="${refocus.act}"]`)]
+    [...document.querySelectorAll(`main [data-act="${refocus.act}"]`)]
       .find((el) => Object.entries(refocus).every(([k, v]) => el.dataset[k] === v))?.focus({ preventScroll: true });
   }
 }
@@ -496,7 +499,7 @@ function settingsDialog() {
   openDialog('Settings and backup', `
     ${field('Appearance', `<select name="theme">${options([['auto', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']], S.state.theme)}</select>`)}
     <h3>Backup</h3>
-    <p>${Cloud.account.user ? `Your notes are saved to ${esc(Cloud.account.user.email)}. A downloaded copy is optional.` : `Your notes are saved only in this browser. Clearing site data erases them.${Cloud.available ? ' Sign in to keep them safe and use them on other devices.' : ' Download a backup now and then.'}`}</p>
+    <p>${Cloud.account.user ? `Your notes are saved to ${esc(Cloud.account.user.email)}. A downloaded copy is optional.` : `Your notes are saved only in this browser. Clearing site data erases them.${Cloud.available ? ' Log in to keep them safe and use them on other devices.' : ' Download a backup now and then.'}`}</p>
     <div class="row"><button type="button" data-act="export">Download backup</button>
       <label class="file"><input type="file" accept="application/json,.json" id="import"><span>Restore a backup</span></label></div>
     <h3>Shortcuts</h3>
@@ -508,34 +511,73 @@ function settingsDialog() {
 
 // ---------- Account ----------
 
-const STATUS = { out: 'Sign in to back up', busy: 'Saving…', saved: 'Saved to your account', offline: 'Offline, will save later', error: 'Backup problem', expired: 'Sign in again' };
+const PERSON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="4"/><path d="M4 21c.8-4.6 4-7 8-7s7.2 2.4 8 7"/></svg>';
+const loggedIn = () => !!(Cloud.account.user || (Cloud.account.profile && Cloud.account.status !== 'expired' && Cloud.account.status !== 'out'));
+const profileName = (p) => p.name || p.email.split('@')[0];
+const avatar = (p) => `<span class="avatar">${p ? `<b>${esc(profileName(p)[0].toUpperCase())}</b>${p.photo.startsWith('https://') ? `<img src="${esc(p.photo)}" alt="" referrerpolicy="no-referrer">` : ''}` : PERSON}</span>`;
+// A photo that cannot load (offline, say) gives way to the initial behind it
+document.addEventListener('error', (e) => { if (e.target.closest?.('.avatar')) e.target.remove(); }, true);
+
+const SAVE_STATE = { busy: 'saving…', saved: 'all saved', offline: 'offline', error: 'backup problem' };
 
 function accountButton() {
   const el = $('#account');
+  const { status, profile } = Cloud.account;
   el.hidden = !Cloud.available;
-  el.textContent = STATUS[Cloud.account.status] || '';
-  el.dataset.status = Cloud.account.status;
+  el.dataset.status = status;
+  const html = loggedIn() && profile
+    ? `${avatar(profile)}<span><b class="who">${esc(profileName(profile))}</b><small>Logged in<i>, ${SAVE_STATE[status] || ''}</i></small></span>`
+    : `${avatar(null)}<span><b class="who">Log in</b><small>Logged out<i>, ${status === 'expired' ? 'please log in again' : 'not backed up'}</i></small></span>`;
+  if (el.innerHTML !== html) el.innerHTML = html;
+  const live = $('#save-state');
+  if (live) live.textContent = saveLine();
+}
+
+function saveLine() {
+  const { status, savedAt } = Cloud.account;
+  const when = savedAt ? `${D.fmtRelative(D.toISO(new Date(savedAt)))}, ${D.fmtTime(new Date(savedAt).toTimeString().slice(0, 5))}` : 'Not yet';
+  if (status === 'busy') return 'Saving now…';
+  if (status === 'offline') return `${when}. You are offline, so newer changes will save later`;
+  if (status === 'error') return `${when}. The latest backup failed; your notes are still on this device`;
+  return when;
 }
 
 function accountDialog() {
-  const { user, status } = Cloud.account;
-  if (user) {
-    openDialog('Your account', `<p>Signed in as <b>${esc(user.email)}</b>.</p>
-      <p>${status === 'error' ? 'The last backup did not go through. Your notes are still on this device. Download a backup from Settings, then try again later.'
-        : 'Every note, habit and goal is saved to this account. Sign in with the same email on any device to get them back.'}</p>
-      <p>Signing out saves everything first, then clears the notes from this device.</p>
-      <div class="row"><button type="button" data-act="sync-now">Save now</button><button type="button" data-act="sign-out">Sign out</button></div>`, { submit: '' });
-    return;
-  }
-  openDialog('Sign in to back up', `<p>Notes already on this device are added to your account.</p>
+  if (loggedIn() && Cloud.account.profile) return profileDialog(Cloud.account.profile);
+  openDialog('Log in', `<p class="login-state"><b>You are logged out.</b> Your notes are only on this device. Log in to save them to your account and get them back anywhere.</p>
     <button type="button" class="wide" data-act="google">Continue with Google</button>
     ${field('Email', '<input type="email" name="email" autocomplete="email" required>')}
     ${field('Password', '<input type="password" name="password" autocomplete="current-password" minlength="6" required>')}
     <div class="row"><button type="button" data-act="sign-up">Create account</button><button type="button" data-act="reset">Forgot password</button></div>`, {
-    submit: 'Sign in',
+    submit: 'Log in',
     onSave(data) { signInWith(() => Cloud.signIn(data.get('email').trim(), data.get('password'))); return ' '; },
   });
-  Cloud.connect().catch(() => { $('.error', dialog).textContent = 'Could not reach the sign-in service. Check your connection.'; });
+  Cloud.connect().catch(() => { $('.error', dialog).textContent = 'Could not reach the login service. Check your connection.'; });
+}
+
+function profileDialog(p) {
+  const { tasks, habits, goals } = S.state;
+  const facts = [
+    ['Email', esc(p.email)],
+    ['Logged in with', p.google ? 'Google' : 'Email and password'],
+    ['Member since', p.since ? `${D.fmtShort(D.toISO(new Date(p.since)))} ${new Date(p.since).getFullYear()}` : ''],
+    ['Last saved', `<span id="save-state">${esc(saveLine())}</span>`],
+    ['In your account', [plural(tasks.length, 'note'), plural(habits.length, 'habit'), plural(goals.length, 'goal')].join(', ')],
+  ].filter(([, v]) => v);
+  openDialog('Your profile', `<div class="profile">${avatar(p)}<div><b>${esc(profileName(p))}</b><span class="live">Logged in</span></div></div>
+    <dl>${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+    ${field('Your name', `<input name="name" value="${esc(p.name)}" maxlength="60" autocomplete="name" placeholder="${esc(profileName(p))}">`)}
+    <div class="row"><button type="button" data-act="sync-now">Save now</button><button type="button" data-act="sign-out">Log out</button></div>
+    <p class="fine">Logging out saves everything first, then clears the notes from this device. Log in with the same email to get them back.</p>`, {
+    submit: 'Save name',
+    onSave(data) {
+      const name = data.get('name').trim();
+      if (name === p.name) return '';
+      if (!Cloud.account.user) return 'Still connecting. Try again in a moment.';
+      Cloud.rename(name).then(() => toast('Name saved'), () => toast('Could not save your name. Check your connection and try again.'));
+      return '';
+    },
+  });
 }
 
 async function signInWith(fn) {
@@ -545,7 +587,7 @@ async function signInWith(fn) {
     await Cloud.connect();
     await fn();
     dialog.close();
-    toast('Signed in. Your notes are being saved to your account.');
+    toast(`Logged in as ${Cloud.account.user?.email || 'you'}. Your notes are being saved.`);
   } catch (e) {
     err.textContent = Cloud.explain(e);
   }
@@ -625,8 +667,8 @@ const ACTIONS = {
   },
   'sync-now': async () => { dialog.close(); toast(await Cloud.sync() ? 'Everything is saved to your account' : 'Could not save right now. Your notes are safe on this device.'); },
   'sign-out': async () => {
-    if (await Cloud.signOut()) { dialog.close(); toast('Signed out'); }
-    else $('.error', dialog).textContent = 'Not signed out: some notes are not saved to your account yet. Connect to the internet and try again.';
+    if (await Cloud.signOut()) { dialog.close(); toast('Logged out. Your notes are safe in your account.'); }
+    else $('.error', dialog).textContent = 'Not logged out: some notes are not saved to your account yet. Connect to the internet and try again.';
   },
   export: exportData,
   close: () => dialog.close(),

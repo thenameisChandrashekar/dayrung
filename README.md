@@ -20,8 +20,8 @@ Tasks are sticky notes, each day is a rung, and your goals are at the top.
 ## Where your data lives
 
 Notes are always saved in your browser first, so the app works offline.
-Signing in with an email (or Google) also saves them to your account,
-and signing in with the same email on any device brings them back. Changes made on two devices are combined.
+Logging in with an email (or Google) also saves them to your account,
+and logging in with the same email on any device brings them back. Changes made on two devices are combined.
 You can also download and restore a backup file from **Settings**.
 
 ## Using your own Firebase project

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Ladder</title>
   <meta name="description" content="Plan your day, week and month, keep your habits, and climb toward your goals.">
-  <meta name="theme-color" content="#3B1B4B">
+  <meta name="theme-color" content="#2B3A9E">
   <meta property="og:title" content="Ladder">
   <meta property="og:description" content="Plan your day, week and month, keep your habits, and climb toward your goals.">
   <link rel="manifest" href="manifest.webmanifest">
@@ -17,26 +17,27 @@
 </head>
 <body>
   <a class="skip" href="#main">Skip to the plan</a>
-  <aside class="side">
+  <header class="top">
     <a class="brand" href="#day" aria-label="Ladder, go to today">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><path class="paper" d="M2 2h28v20l-8 8H2z"/><path class="fold" d="M30 22h-8v8z"/><path class="rails" d="M10 6v19M20 6v19M10 11h10M10 16h10M10 21h10"/></svg>
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path class="paper" d="M2 2h28v28H2z"/><path class="rails" d="M10 6v19M20 6v19M10 11h10M10 16h10M10 21h10"/></svg>
       <span>Ladder</span>
     </a>
     <nav id="nav" aria-label="Main"></nav>
-    <section id="climb" aria-label="Progress this week"></section>
-    <div class="side-foot">
-      <button class="settings-btn" id="account" data-act="account" hidden></button>
-      <button class="settings-btn" data-act="settings">Settings</button>
-    </div>
-  </aside>
+    <button class="settings-btn" data-act="settings">Settings</button>
+    <button id="account" data-act="account" hidden></button>
+  </header>
 
   <main id="main" tabindex="-1">
-    <form id="quick" autocomplete="off">
-      <label class="sr" for="quick-input">Add a task</label>
-      <input id="quick-input" type="text" maxlength="300" placeholder="Add a task, like “Gym tomorrow 7am for 45 min”" enterkeyhint="done">
-      <button type="submit">Add task</button>
-      <p id="quick-hint" aria-live="polite"></p>
-    </form>
+    <section id="climb" aria-label="This week, day by day"></section>
+    <div class="bar">
+      <div id="headline"></div>
+      <form id="quick" autocomplete="off">
+        <label class="sr" for="quick-input">Add a task</label>
+        <input id="quick-input" type="text" maxlength="300" placeholder="Add a task, like “Gym tomorrow 7am for 45 min”" enterkeyhint="done">
+        <button type="submit">Add task</button>
+        <p id="quick-hint" aria-live="polite"></p>
+      </form>
+    </div>
     <div id="view"></div>
     <noscript>Ladder needs JavaScript to run.</noscript>
   </main>
