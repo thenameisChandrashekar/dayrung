@@ -19,9 +19,17 @@ Tasks are sticky notes, each day is a rung, and your goals are at the top.
 
 ## Where your data lives
 
-Everything is stored in your own browser (`localStorage`). There is no account or server, and nothing is uploaded.
-It also means plans **do not sync between devices**, and clearing site data erases them.
-Use **Settings and backup** to download a backup or restore one on another device.
+Notes are always saved in your browser first, so the app works offline.
+When sign-in is switched on (see below), signing in with an email also saves them to your account,
+and signing in with the same email on any device brings them back. Changes made on two devices are combined.
+You can also download and restore a backup file from **Settings**.
+
+## Switching on sign-in
+
+1. Create a Firebase project on the free Spark plan and add a web app to it.
+2. In **Authentication**, turn on **Google** and **Email/Password**, and add `thenameischandrashekar.github.io` to the authorised domains.
+3. Create a **Firestore** database and publish the rules in `firestore.rules`.
+4. Put the web app's settings in `js/firebase-config.js`.
 
 ## Run it locally
 
@@ -39,6 +47,9 @@ npm test    # needs Node 20 or later
 | `js/dates.js` | Calendar maths and formatting |
 | `js/parse.js` | Turns quick-add text into a task |
 | `js/store.js` | Data, rules, saving |
+| `js/merge.js` | Combines changes from several devices |
+| `js/cloud.js` | Sign-in and backup to Firebase |
+| `js/vendor/firebase.js` | Firebase 13.5.1 (Apache-2.0), auth and Firestore Lite only |
 | `js/app.js` | Screens and interaction |
 | `sw.js` | Offline support |
 

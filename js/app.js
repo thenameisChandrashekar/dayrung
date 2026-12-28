@@ -1,6 +1,7 @@
 import * as D from './dates.js';
 import * as S from './store.js';
 import { parseTask } from './parse.js';
+import * as Cloud from './cloud.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -11,6 +12,8 @@ const VIEWS = { day: 'Day', week: 'Week', month: 'Month', habits: 'Habits', goal
 const REPEAT = { none: 'Does not repeat', daily: 'Every day', weekdays: 'Every weekday', weekly: 'Every week', monthly: 'Every month' };
 const DOW = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
 
+let drag = null; // the note being dragged
+let submitted = null; // the goal-step form just sent, so its text is not kept
 const ui = { view: 'day', date: D.today() };
 let lastToday = D.today();
 
@@ -32,6 +35,7 @@ const link = (view, date) => `#${view}${date && date !== D.today() ? '/' + date 
 function commit() {
   if (!S.save()) toast('This browser is not letting Ladder save. Download a backup from Settings.');
   render();
+  Cloud.soon();
 }
 
 let toastTimer;
@@ -310,7 +314,12 @@ function climb() {
 
 const RENDER = { day: dayView, week: weekView, month: monthView, habits: habitsView, goals: goalsView };
 
+let renderLater = false;
 function render() {
+  if (drag) { renderLater = true; return; } // redrawing would cancel the drag
+  const typing = [...document.querySelectorAll('form.step')].filter((f) => f.elements.title.value && f !== submitted)
+    .map((f) => [f.dataset.goal, f.elements.title.value]);
+  const typingIn = document.activeElement?.closest?.('form.step')?.dataset.goal;
   const active = document.activeElement?.closest?.('#view [data-act]');
   const refocus = active && { ...active.dataset };
   document.documentElement.dataset.theme = S.state.theme;
@@ -321,6 +330,11 @@ function render() {
   $('#quick').hidden = ['habits', 'goals'].includes(ui.view);
   $('#view').className = `view-${ui.view}`;
   $('#view').innerHTML = RENDER[ui.view]();
+  for (const f of document.querySelectorAll('form.step')) {
+    const kept = typing.find(([g]) => g === f.dataset.goal);
+    if (kept) f.elements.title.value = kept[1];
+    if (typingIn === f.dataset.goal) f.elements.title.focus({ preventScroll: true });
+  }
   placeNowLine();
   hint();
   // Keep keyboard focus on the same control after the list redraws
@@ -428,7 +442,8 @@ function taskDialog(t, isNew) {
       const sameRhythm = v.repeat === t.repeat && v.date === t.date;
       const next = S.makeTask({ ...t, ...v, goalId: v.goalId ?? t.goalId, important: data.has('important'), anchor: sameRhythm ? t.anchor : null });
       if (isNew) S.state.tasks.push(next);
-      else Object.assign(S.getTask(t.id) || {}, next);
+      else if (S.getTask(t.id)) Object.assign(S.getTask(t.id), next);
+      else S.state.tasks.push(next);
       toast(isNew ? 'Task added' : 'Task saved');
     },
   });
@@ -452,7 +467,9 @@ function habitDialog(h) {
       if (!data.get('name').trim()) return 'Give the habit a name.';
       if (!days.length) return 'Pick at least one day.';
       const next = S.makeHabit({ ...cur, name: data.get('name'), days, goalId: data.get('goalId') });
-      if (h) Object.assign(h, next); else S.state.habits.push(next);
+      // Look it up again: a sync may have replaced it while this was open
+      const now = h && S.state.habits.find((x) => x.id === h.id);
+      if (now) Object.assign(now, next, { log: now.log }); else S.state.habits.push(next);
       toast(h ? 'Habit saved' : 'Habit added');
     },
   });
@@ -468,7 +485,8 @@ function goalDialog(g) {
     onSave(data) {
       if (!data.get('title').trim()) return 'Give the goal a name.';
       const next = S.makeGoal({ ...g, ...Object.fromEntries(data) });
-      if (g) Object.assign(g, next); else S.state.goals.push(next);
+      const now = g && S.state.goals.find((x) => x.id === g.id);
+      if (now) Object.assign(now, next); else S.state.goals.push(next);
       toast(g ? 'Goal saved' : 'Goal added');
     },
   });
@@ -478,7 +496,7 @@ function settingsDialog() {
   openDialog('Settings and backup', `
     ${field('Appearance', `<select name="theme">${options([['auto', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']], S.state.theme)}</select>`)}
     <h3>Backup</h3>
-    <p>Your plans are saved only in this browser, on this device. They do not sync, and clearing site data erases them. Download a backup now and then, or to move to another device.</p>
+    <p>${Cloud.account.user ? `Your notes are saved to ${esc(Cloud.account.user.email)}. A downloaded copy is optional.` : `Your notes are saved only in this browser. Clearing site data erases them.${Cloud.available ? ' Sign in to keep them safe and use them on other devices.' : ' Download a backup now and then.'}`}</p>
     <div class="row"><button type="button" data-act="export">Download backup</button>
       <label class="file"><input type="file" accept="application/json,.json" id="import"><span>Restore a backup</span></label></div>
     <h3>Shortcuts</h3>
@@ -487,6 +505,52 @@ function settingsDialog() {
   });
   $('#import').addEventListener('change', restore);
 }
+
+// ---------- Account ----------
+
+const STATUS = { out: 'Sign in to back up', busy: 'Saving…', saved: 'Saved to your account', offline: 'Offline, will save later', error: 'Backup problem', expired: 'Sign in again' };
+
+function accountButton() {
+  const el = $('#account');
+  el.hidden = !Cloud.available;
+  el.textContent = STATUS[Cloud.account.status] || '';
+  el.dataset.status = Cloud.account.status;
+}
+
+function accountDialog() {
+  const { user, status } = Cloud.account;
+  if (user) {
+    openDialog('Your account', `<p>Signed in as <b>${esc(user.email)}</b>.</p>
+      <p>${status === 'error' ? 'The last backup did not go through. Your notes are still on this device. Download a backup from Settings, then try again later.'
+        : 'Every note, habit and goal is saved to this account. Sign in with the same email on any device to get them back.'}</p>
+      <p>Signing out saves everything first, then clears the notes from this device.</p>
+      <div class="row"><button type="button" data-act="sync-now">Save now</button><button type="button" data-act="sign-out">Sign out</button></div>`, { submit: '' });
+    return;
+  }
+  openDialog('Sign in to back up', `<p>Notes already on this device are added to your account.</p>
+    <button type="button" class="wide" data-act="google">Continue with Google</button>
+    ${field('Email', '<input type="email" name="email" autocomplete="email" required>')}
+    ${field('Password', '<input type="password" name="password" autocomplete="current-password" minlength="6" required>')}
+    <div class="row"><button type="button" data-act="sign-up">Create account</button><button type="button" data-act="reset">Forgot password</button></div>`, {
+    submit: 'Sign in',
+    onSave(data) { signInWith(() => Cloud.signIn(data.get('email').trim(), data.get('password'))); return ' '; },
+  });
+  Cloud.connect().catch(() => { $('.error', dialog).textContent = 'Could not reach the sign-in service. Check your connection.'; });
+}
+
+async function signInWith(fn) {
+  const err = $('.error', dialog);
+  err.textContent = '';
+  try {
+    await Cloud.connect();
+    await fn();
+    dialog.close();
+    toast('Signed in. Your notes are being saved to your account.');
+  } catch (e) {
+    err.textContent = Cloud.explain(e);
+  }
+}
+const typed = () => { const f = $('form', dialog).elements; return [f.email.value.trim(), f.password.value]; };
 
 function exportData() {
   const url = URL.createObjectURL(new Blob([JSON.stringify(S.state, null, 2)], { type: 'application/json' }));
@@ -547,6 +611,23 @@ const ACTIONS = {
   'goal-done': ({ id }) => { const g = S.state.goals.find((x) => x.id === id); g.done = !g.done; commit(); },
   'delete-goal': ({ id }) => withUndo('Goal deleted. Its steps are kept as tasks.', () => S.removeGoal(id)),
   settings: settingsDialog,
+  account: accountDialog,
+  google: () => signInWith(Cloud.google),
+  'sign-up': () => signInWith(() => Cloud.signUp(...typed())),
+  reset: async () => {
+    const err = $('.error', dialog);
+    if (!typed()[0]) { err.textContent = 'Enter your email above, then press this again.'; return; }
+    try {
+      await Cloud.connect();
+      await Cloud.resetPassword(typed()[0]);
+      err.textContent = 'If that email has an account, a reset link is on its way. Check spam too.';
+    } catch (e) { err.textContent = Cloud.explain(e); }
+  },
+  'sync-now': async () => { dialog.close(); toast(await Cloud.sync() ? 'Everything is saved to your account' : 'Could not save right now. Your notes are safe on this device.'); },
+  'sign-out': async () => {
+    if (await Cloud.signOut()) { dialog.close(); toast('Signed out'); }
+    else $('.error', dialog).textContent = 'Not signed out: some notes are not saved to your account yet. Connect to the internet and try again.';
+  },
   export: exportData,
   close: () => dialog.close(),
 };
@@ -566,6 +647,7 @@ document.addEventListener('submit', (e) => {
   const t = parseTask(value, { now: D.today() });
   if (!t.dated && !t.time && t.repeat === 'none') t.scope = 'none';
   S.state.tasks.push(S.makeTask({ ...t, goalId }));
+  submitted = form;
   commit();
   [...document.querySelectorAll('form.step')].find((f) => f.dataset.goal === goalId)?.elements.title.focus();
 });
@@ -584,7 +666,6 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- Drag and drop (mouse; touch uses the edit form) ----------
 
-let drag = null;
 document.addEventListener('dragstart', (e) => {
   const el = e.target.closest?.('[data-drag]');
   if (!el) return;
@@ -620,6 +701,7 @@ document.addEventListener('drop', (e) => {
 function endDrag() {
   drag = null;
   document.body.classList.remove('dragging');
+  if (renderLater) { renderLater = false; render(); }
   document.querySelectorAll('.over').forEach((z) => z.classList.remove('over'));
 }
 document.addEventListener('dragend', endDrag);
@@ -644,5 +726,13 @@ window.addEventListener('storage', (e) => {
 
 S.load();
 readHash();
+accountButton();
+Cloud.start((changed) => {
+  accountButton();
+  if (Cloud.account.user && dialog.open && $('[name=password]', dialog)) dialog.close(); // already signed in
+  if (!changed) return;
+  $('#toast').className = ''; // an older Undo would also undo what just arrived
+  render();
+});
 navigator.storage?.persist?.().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

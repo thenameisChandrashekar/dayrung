@@ -1,7 +1,8 @@
 // Network first, so updates arrive straight away; the saved copy is used offline.
-const CACHE = 'ladder-v2';
+const CACHE = 'ladder-v3';
 const FILES = [
-  './', 'css/app.css', 'js/app.js', 'js/dates.js', 'js/parse.js', 'js/store.js', 'manifest.webmanifest',
+  './', 'css/app.css', 'js/app.js', 'js/dates.js', 'js/parse.js', 'js/store.js',
+  'js/merge.js', 'js/cloud.js', 'js/firebase-config.js', 'js/vendor/firebase.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
   'fonts/kalam-latin-400-normal.woff2', 'fonts/kalam-latin-700-normal.woff2',
   'fonts/bricolage-grotesque-latin-wght-normal.woff2', 'fonts/instrument-sans-latin-wght-normal.woff2',

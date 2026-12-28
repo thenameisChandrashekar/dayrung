@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as D from '../js/dates.js';
 import { parseTask } from '../js/parse.js';
 import * as S from '../js/store.js';
+import * as M from '../js/merge.js';
 
 const now = '2026-12-28'; // a Monday
 const p = (s, date) => parseTask(s, { now, date });
@@ -113,10 +114,52 @@ test('notes keep a chosen colour and get a steady one otherwise', () => {
 
 test('plans saved under the old name carry over', () => {
   const box = { 'dayrung.v1': JSON.stringify({ tasks: [{ title: 'Kept' }] }) };
-  globalThis.localStorage = { getItem: (k) => box[k] ?? null, setItem: (k, v) => { box[k] = v; } };
+  globalThis.localStorage = { getItem: (k) => box[k] ?? null, setItem: (k, v) => { box[k] = v; }, removeItem: (k) => { delete box[k]; } };
   S.load();
   assert.equal(S.state.tasks[0].title, 'Kept');
   S.save();
   assert.ok(box['ladder.v1']);
+  delete globalThis.localStorage;
+});
+
+const T = (over) => S.makeTask({ id: 'a', title: 'A', date: now, color: 'blue', ...over });
+const K = 'tasks:a';
+
+test('sync: edits to different parts of a note on two devices both survive', () => {
+  const r = M.applyRemote({ [K]: T({ title: 'New name' }) }, { [K]: T() }, [[K, T({ done: true })]]);
+  assert.equal(r.local[K].title, 'New name');
+  assert.equal(r.local[K].done, true);
+  assert.deepEqual(M.outgoing(r.local, r.shadow).map(([k]) => k), [K]);
+});
+
+test('sync: habit ticks from two devices combine, and unticking sticks', () => {
+  const h = (log) => S.makeHabit({ id: 'h', name: 'H', created: '2026-12-01', log });
+  const r = M.applyRemote({ 'habits:h': h({ '2026-12-02': 1 }) }, { 'habits:h': h({ '2026-12-01': 1 }) },
+    [['habits:h', h({ '2026-12-01': 1, '2026-12-03': 1 })]]);
+  assert.deepEqual(Object.keys(r.local['habits:h'].log).sort(), ['2026-12-02', '2026-12-03']);
+});
+
+test('sync: deletions travel, but never destroy a newer edit', () => {
+  const base = { [K]: T() };
+  assert.equal(M.applyRemote({ [K]: T() }, base, [[K, null]]).local[K], undefined);
+  const edited = M.applyRemote({ [K]: T({ title: 'Edited' }) }, base, [[K, null]]);
+  assert.equal(edited.local[K].title, 'Edited');
+  assert.equal(M.outgoing(edited.local, edited.shadow).length, 1);
+  assert.deepEqual(M.outgoing({}, base), [[K, null]]);
+  assert.equal(M.applyRemote({}, base, [[K, T()]]).local[K], undefined);
+  assert.equal(M.applyRemote({}, base, [[K, T({ title: 'Edited there' })]]).local[K].title, 'Edited there');
+});
+
+test('sync: signing in on a new device restores everything and sends nothing back', () => {
+  const r = M.applyRemote({}, {}, [[K, JSON.parse(M.canon(T()))]]);
+  assert.deepEqual(M.fromRecords(r.local).tasks[0], T());
+  assert.deepEqual(M.outgoing(r.local, r.shadow), []);
+});
+
+test('sync: losing the notes on a device is not mistaken for deleting them', () => {
+  const box = { 'ladder.sync': '{"uid":"u","cursor":9,"shadow":{"tasks:a":{}}}' };
+  globalThis.localStorage = { getItem: (k) => box[k] ?? null, setItem: (k, v) => { box[k] = v; } };
+  S.load();
+  assert.deepEqual(JSON.parse(box['ladder.sync']), { uid: 'u', cursor: 0, shadow: {} });
   delete globalThis.localStorage;
 });

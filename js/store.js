@@ -78,20 +78,30 @@ export let state = normalise({});
 export const replaceState = (raw) => { state = normalise(raw); };
 
 export function load() {
+  let raw = null;
   try {
-    replaceState(JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(OLD_KEY)));
-  } catch {
-    replaceState({});
+    raw = JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(OLD_KEY));
+  } catch { /* unreadable: start clean */ }
+  // With no notes on this device, forget what was last backed up, so everything is
+  // fetched again. Otherwise the missing notes would look like deletions.
+  if (!raw) {
+    try {
+      const { uid } = JSON.parse(localStorage.getItem('ladder.sync')) || {};
+      if (uid) localStorage.setItem('ladder.sync', JSON.stringify({ uid, cursor: 0, shadow: {} }));
+    } catch { /* storage is off or unreadable */ }
   }
+  replaceState(raw);
 }
 
+export let saved = true; // false while the browser refuses to store changes
 export function save() {
   try {
     localStorage.setItem(KEY, JSON.stringify(state));
-    return true;
+    saved = true;
   } catch {
-    return false;
+    saved = false;
   }
+  return saved;
 }
 
 export const isStorageKey = (k) => k === KEY;
@@ -125,9 +135,10 @@ export function toggleTask(id, now = today()) {
     const yesterday = addDays(now, -1);
     const date = nextOccurrence(t.repeat, t.anchor, t.date > yesterday ? t.date : yesterday);
     if (!date) return;
-    const next = makeTask({ ...t, id: uid(), date, done: false, doneOn: null, nextId: null });
-    t.nextId = next.id;
-    state.tasks.push(next);
+    // Same id on every device, so ticking it off twice cannot create two copies
+    const id = `${t.id.split('~')[0]}~${date}`;
+    if (!getTask(id)) state.tasks.push(makeTask({ ...t, id, date, done: false, doneOn: null, nextId: null }));
+    t.nextId = id;
   } else {
     const next = getTask(t.nextId);
     if (next && !next.done) removeTask(next.id);
