@@ -1,0 +1,229 @@
+// State, rules and storage. No DOM in here, so it can be tested with plain Node.
+import {
+  addDays, isISO, monthStart, nextOccurrence, occursOn, periodKey, today, toMinutes, weekday, weekStart,
+} from './dates.js';
+
+const KEY = 'dayrung.v1';
+const SCOPES = ['day', 'week', 'month', 'none'];
+const REPEATS = ['none', 'daily', 'weekdays', 'weekly', 'monthly'];
+
+export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const str = (v, max = 2000) => (typeof v === 'string' ? v.slice(0, max) : '');
+const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
+
+export function makeTask(t = {}) {
+  const scope = SCOPES.includes(t.scope) ? t.scope : 'day';
+  const date = scope === 'none' ? null : periodKey(scope, isISO(t.date) ? t.date : today());
+  const isDay = scope === 'day';
+  const repeat = isDay && REPEATS.includes(t.repeat) ? t.repeat : 'none';
+  return {
+    id: str(t.id, 40) || uid(),
+    title: str(t.title, 300).trim() || 'Untitled',
+    notes: str(t.notes),
+    scope,
+    date,
+    time: isDay && /^([01]\d|2[0-3]):[0-5]\d$/.test(t.time || '') ? t.time : null,
+    dur: Math.min(Math.max(Number(t.dur) || 30, 5), 720),
+    important: !!t.important,
+    goalId: str(t.goalId, 40) || null,
+    repeat,
+    anchor: repeat === 'none' ? null : isISO(t.anchor) ? t.anchor : date,
+    nextId: str(t.nextId, 40) || null,
+    done: !!t.done,
+    doneOn: isISO(t.doneOn) ? t.doneOn : null,
+  };
+}
+
+export function makeHabit(h = {}) {
+  const days = (Array.isArray(h.days) ? h.days : [0, 1, 2, 3, 4, 5, 6]).filter((d) => d >= 0 && d <= 6);
+  const log = {};
+  for (const d of Object.keys(h.log || {})) if (isISO(d) && h.log[d]) log[d] = 1;
+  return {
+    id: str(h.id, 40) || uid(),
+    name: str(h.name, 120).trim() || 'Untitled habit',
+    days: days.length ? days : [0, 1, 2, 3, 4, 5, 6],
+    goalId: str(h.goalId, 40) || null,
+    created: isISO(h.created) ? h.created : today(),
+    log,
+  };
+}
+
+export const makeGoal = (g = {}) => ({
+  id: str(g.id, 40) || uid(),
+  title: str(g.title, 200).trim() || 'Untitled goal',
+  why: str(g.why, 600),
+  due: isISO(g.due) ? g.due : null,
+  done: !!g.done,
+});
+
+export function normalise(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  return {
+    version: 1,
+    tasks: list(r.tasks).map(makeTask),
+    habits: list(r.habits).map(makeHabit),
+    goals: list(r.goals).map(makeGoal),
+    theme: ['light', 'dark'].includes(r.theme) ? r.theme : 'auto',
+  };
+}
+
+export let state = normalise({});
+export const replaceState = (raw) => { state = normalise(raw); };
+
+export function load() {
+  try {
+    replaceState(JSON.parse(localStorage.getItem(KEY)));
+  } catch {
+    replaceState({});
+  }
+}
+
+export function save() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(state));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const isStorageKey = (k) => k === KEY;
+export const snapshot = () => JSON.stringify(state);
+
+// ---------- Tasks ----------
+
+export const getTask = (id) => state.tasks.find((t) => t.id === id);
+
+const order = (a, b) =>
+  a.done - b.done || (a.time || '99').localeCompare(b.time || '99') || b.important - a.important;
+
+export const tasksFor = (scope, iso) => {
+  const key = periodKey(scope, iso);
+  return state.tasks.filter((t) => t.scope === scope && t.date === key).sort(order);
+};
+
+/** Future repeats of open tasks: shown as a preview, not yet real tasks. */
+export const upcomingRepeats = (iso) =>
+  state.tasks
+    .filter((t) => t.repeat !== 'none' && !t.done && t.date < iso && iso > today() && occursOn(t.repeat, t.anchor, iso))
+    .sort(order);
+
+export function toggleTask(id, now = today()) {
+  const t = getTask(id);
+  if (!t) return;
+  t.done = !t.done;
+  t.doneOn = t.done ? now : null;
+  if (t.repeat === 'none') return;
+  if (t.done) {
+    const yesterday = addDays(now, -1);
+    const date = nextOccurrence(t.repeat, t.anchor, t.date > yesterday ? t.date : yesterday);
+    if (!date) return;
+    const next = makeTask({ ...t, id: uid(), date, done: false, doneOn: null, nextId: null });
+    t.nextId = next.id;
+    state.tasks.push(next);
+  } else {
+    const next = getTask(t.nextId);
+    if (next && !next.done) removeTask(next.id);
+    t.nextId = null;
+  }
+}
+
+export const removeTask = (id) => { state.tasks = state.tasks.filter((t) => t.id !== id); };
+
+/** Move one task to a new period. A repeating task keeps its original rhythm. */
+export function moveTask(id, scope, iso, time) {
+  const t = getTask(id);
+  if (!t) return;
+  const repeat = scope === 'day' ? t.repeat : 'none';
+  Object.assign(t, makeTask({ ...t, scope, date: iso, repeat, time: time === undefined ? t.time : time }));
+}
+
+export const overdue = (now = today()) =>
+  state.tasks.filter(
+    (t) => !t.done && t.scope !== 'none' && t.date < periodKey(t.scope, now),
+  );
+
+export function carryForward(now = today()) {
+  const late = overdue(now);
+  for (const t of late) moveTask(t.id, t.scope, now);
+  return late.length;
+}
+
+/** Side-by-side lanes for tasks whose times overlap. */
+export function layoutLanes(tasks) {
+  const items = tasks
+    .map((t) => ({ t, start: toMinutes(t.time), end: toMinutes(t.time) + Math.max(t.dur, 30) }))
+    .sort((a, b) => a.start - b.start || b.end - a.end);
+  let group = [];
+  let groupEnd = -1;
+  const close = () => {
+    const lanes = Math.max(0, ...group.map((i) => i.lane + 1));
+    group.forEach((i) => { i.lanes = lanes; });
+    group = [];
+  };
+  for (const item of items) {
+    if (item.start >= groupEnd) close();
+    const busy = new Set(group.filter((i) => i.end > item.start).map((i) => i.lane));
+    item.lane = 0;
+    while (busy.has(item.lane)) item.lane++;
+    group.push(item);
+    groupEnd = Math.max(group.length > 1 ? groupEnd : -1, item.end);
+  }
+  close();
+  return items;
+}
+
+// ---------- Habits ----------
+
+export const isDue = (h, iso) => h.days.includes(weekday(iso));
+export const habitsFor = (iso) => state.habits.filter((h) => isDue(h, iso) && (h.created <= iso || h.log[iso]));
+
+export function toggleHabit(id, iso) {
+  const h = state.habits.find((x) => x.id === id);
+  if (!h) return;
+  if (h.log[iso]) delete h.log[iso];
+  else h.log[iso] = 1;
+}
+
+/** Scheduled days in a row, ending today. Today only counts once it is ticked. */
+export function streak(h, now = today()) {
+  let n = 0;
+  let d = h.log[now] || !isDue(h, now) ? now : addDays(now, -1);
+  for (let i = 0; i < 3660; i++, d = addDays(d, -1)) {
+    if (h.log[d]) n++;
+    else if (isDue(h, d)) break;
+  }
+  return n;
+}
+
+export function habitRate(h, days = 28, now = today()) {
+  let due = 0;
+  let done = 0;
+  for (let i = 0; i < days; i++) {
+    const d = addDays(now, -i);
+    const ticked = !!h.log[d];
+    if (!ticked && (d < h.created || !isDue(h, d) || d === now)) continue;
+    due++;
+    if (ticked) done++;
+  }
+  return { due, done, pct: due ? Math.round((done / due) * 100) : 0 };
+}
+
+// ---------- Goals and progress ----------
+
+export const goalSteps = (id) => state.tasks.filter((t) => t.goalId === id);
+
+export function removeGoal(id) {
+  state.goals = state.goals.filter((g) => g.id !== id);
+  for (const x of [...state.tasks, ...state.habits]) if (x.goalId === id) x.goalId = null;
+}
+
+export function dayProgress(iso) {
+  const items = [
+    ...tasksFor('day', iso).map((t) => t.done),
+    ...habitsFor(iso).map((h) => !!h.log[iso]),
+  ];
+  return { total: items.length, done: items.filter(Boolean).length };
+}
+
+export { weekStart, monthStart };

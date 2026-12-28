@@ -1,0 +1,107 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as D from '../js/dates.js';
+import { parseTask } from '../js/parse.js';
+import * as S from '../js/store.js';
+
+const now = '2026-12-28'; // a Monday
+const p = (s, date) => parseTask(s, { now, date });
+const pick = (o, ...keys) => Object.fromEntries(keys.map((k) => [k, o[k]]));
+
+test('dates: weeks start on Monday and months clamp', () => {
+  assert.equal(D.weekStart('2027-01-03'), '2026-12-28');
+  assert.equal(D.addMonths('2027-01-31', 1), '2027-02-28');
+  assert.equal(D.monthGrid('2027-02-10').length, 28);
+  assert.equal(D.monthGrid('2026-12-10').length, 35);
+  assert.equal(D.isISO('2026-02-30'), false);
+});
+
+test('dates: monthly repeats do not drift after a short month', () => {
+  assert.equal(D.nextOccurrence('monthly', '2027-01-31', '2027-01-31'), '2027-02-28');
+  assert.equal(D.nextOccurrence('monthly', '2027-01-31', '2027-02-28'), '2027-03-31');
+  assert.equal(D.nextOccurrence('weekdays', '2027-01-01', '2027-01-01'), '2027-01-04');
+});
+
+test('parse: day, time and length', () => {
+  assert.deepEqual(pick(p('Gym tomorrow 7am for 45 min'), 'title', 'date', 'time', 'dur'),
+    { title: 'Gym', date: '2026-12-29', time: '07:00', dur: 45 });
+  assert.deepEqual(pick(p('Call Asha at 5 on friday !'), 'title', 'date', 'time', 'important'),
+    { title: 'Call Asha', date: '2027-01-01', time: '17:00', important: true });
+  assert.deepEqual(pick(p('Deep work 14:30 1h30m'), 'title', 'time', 'dur'),
+    { title: 'Deep work', time: '14:30', dur: 90 });
+  assert.equal(p('Lunch 12pm').time, '12:00');
+  assert.equal(p('Flight 12:15 am').time, '00:15');
+});
+
+test('parse: weeks, months, named dates and repeats', () => {
+  assert.deepEqual(pick(p('Finish report this week'), 'title', 'scope', 'date'),
+    { title: 'Finish report', scope: 'week', date: '2026-12-28' });
+  assert.deepEqual(pick(p('Plan trip next month'), 'scope', 'date'), { scope: 'month', date: '2027-01-01' });
+  assert.equal(p('Pay rent 5 jan').date, '2027-01-05');
+  assert.equal(p('Review march 3rd').date, '2027-03-03');
+  assert.equal(p('Meet next monday').date, '2027-01-04');
+  assert.deepEqual(pick(p('Team sync every tuesday 10am'), 'title', 'repeat', 'date'),
+    { title: 'Team sync', repeat: 'weekly', date: '2026-12-29' });
+});
+
+test('parse: ordinary words are left alone', () => {
+  assert.equal(p('Buy 2 march calendars').title.includes('calendars'), true);
+  assert.equal(p('Read chapter 7').title, 'Read chapter 7');
+  assert.equal(p('Read chapter 7').time, null);
+  assert.equal(p('Sit in the sun').title, 'Sit in the sun');
+  assert.equal(p('tomorrow').title, 'tomorrow');
+  assert.equal(p('Buy milk', '2027-01-09').date, '2027-01-09');
+});
+
+test('repeating task: completing creates the next one, undoing removes it', () => {
+  S.replaceState({ tasks: [{ id: 'a', title: 'Bins', date: '2026-12-21', repeat: 'weekly' }] });
+  S.carryForward('2026-12-30'); // done late, on a Wednesday
+  assert.equal(S.getTask('a').date, '2026-12-30');
+  S.toggleTask('a', '2026-12-30');
+  assert.equal(S.state.tasks.length, 2);
+  assert.equal(S.state.tasks[1].date, '2027-01-04'); // back to Monday
+  S.toggleTask('a', '2026-12-30');
+  assert.equal(S.state.tasks.length, 1);
+});
+
+test('unfinished work moves to the current day, week and month', () => {
+  S.replaceState({ tasks: [
+    { id: 'd', date: '2026-12-20' }, { id: 'w', scope: 'week', date: '2026-12-14' },
+    { id: 'm', scope: 'month', date: '2026-11-01' }, { id: 'x', date: '2026-12-20', done: true },
+    { id: 'n', scope: 'none' }, { id: 'ok', scope: 'month', date: '2026-12-01' },
+  ] });
+  assert.equal(S.carryForward(now), 3);
+  assert.deepEqual(['d', 'w', 'm'].map((i) => S.getTask(i).date), [now, '2026-12-28', '2026-12-01']);
+  assert.equal(S.getTask('x').date, '2026-12-20');
+});
+
+test('habit streaks skip rest days and wait for today', () => {
+  const h = S.makeHabit({ name: 'Run', days: [1, 3, 5], created: '2026-12-01',
+    log: { '2026-12-25': 1, '2026-12-23': 1, '2026-12-21': 1 } });
+  assert.equal(S.streak(h, now), 3); // Monday not ticked yet, streak still alive
+  h.log[now] = 1;
+  assert.equal(S.streak(h, now), 4);
+  assert.equal(S.streak(h, '2026-12-31'), 0); // missed Wednesday
+});
+
+test('overlapping tasks get their own lanes', () => {
+  const t = (id, time, dur) => S.makeTask({ id, time, dur, date: now });
+  const r = S.layoutLanes([t('a', '09:00', 60), t('b', '09:30', 60), t('c', '10:00', 30), t('d', '12:00', 30)]);
+  const by = Object.fromEntries(r.map((i) => [i.t.id, [i.lane, i.lanes]]));
+  assert.deepEqual(by, { a: [0, 2], b: [1, 2], c: [0, 2], d: [0, 1] });
+});
+
+test('imported junk is cleaned, not trusted', () => {
+  S.replaceState({ tasks: [null, 5, { title: 9, date: 'nope', time: '99:99', repeat: 'x' }], habits: 'no', goals: [{}] });
+  assert.equal(S.state.tasks.length, 1);
+  assert.equal(S.state.tasks[0].time, null);
+  assert.deepEqual(S.state.habits, []);
+  S.replaceState(null);
+  assert.deepEqual(S.state.tasks, []);
+});
+
+test('deleting a goal keeps its tasks', () => {
+  S.replaceState({ goals: [{ id: 'g', title: 'G' }], tasks: [{ id: 'a', goalId: 'g' }] });
+  S.removeGoal('g');
+  assert.equal(S.getTask('a').goalId, null);
+});
