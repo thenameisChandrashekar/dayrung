@@ -1,8 +1,9 @@
 // Network first, so updates arrive straight away; the saved copy is used offline.
-const CACHE = 'dayrung-v1';
+const CACHE = 'ladder-v1';
 const FILES = [
   './', 'css/app.css', 'js/app.js', 'js/dates.js', 'js/parse.js', 'js/store.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
+  'fonts/kalam-latin-400-normal.woff2', 'fonts/kalam-latin-700-normal.woff2',
   'fonts/bricolage-grotesque-latin-wght-normal.woff2', 'fonts/instrument-sans-latin-wght-normal.woff2',
 ];
 
@@ -12,7 +13,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('dayrung-') && k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => /^(ladder|dayrung)-/.test(k) && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });

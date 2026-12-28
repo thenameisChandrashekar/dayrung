@@ -105,3 +105,18 @@ test('deleting a goal keeps its tasks', () => {
   S.removeGoal('g');
   assert.equal(S.getTask('a').goalId, null);
 });
+
+test('notes keep a chosen colour and get a steady one otherwise', () => {
+  assert.equal(S.makeTask({ color: 'pink' }).color, 'pink');
+  assert.equal(S.makeTask({ id: 'a', color: 'x"><b>' }).color, S.makeTask({ id: 'a' }).color);
+});
+
+test('plans saved under the old name carry over', () => {
+  const box = { 'dayrung.v1': JSON.stringify({ tasks: [{ title: 'Kept' }] }) };
+  globalThis.localStorage = { getItem: (k) => box[k] ?? null, setItem: (k, v) => { box[k] = v; } };
+  S.load();
+  assert.equal(S.state.tasks[0].title, 'Kept');
+  S.save();
+  assert.ok(box['ladder.v1']);
+  delete globalThis.localStorage;
+});

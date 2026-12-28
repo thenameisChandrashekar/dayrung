@@ -3,7 +3,9 @@ import {
   addDays, isISO, monthStart, nextOccurrence, occursOn, periodKey, today, toMinutes, weekday, weekStart,
 } from './dates.js';
 
-const KEY = 'dayrung.v1';
+const KEY = 'ladder.v1';
+const OLD_KEY = 'dayrung.v1'; // the app's first name; plans saved then are carried over
+export const COLORS = ['yellow', 'pink', 'green', 'blue', 'orange', 'lilac'];
 const SCOPES = ['day', 'week', 'month', 'none'];
 const REPEATS = ['none', 'daily', 'weekdays', 'weekly', 'monthly'];
 
@@ -11,13 +13,18 @@ export const uid = () => Date.now().toString(36) + Math.random().toString(36).sl
 const str = (v, max = 2000) => (typeof v === 'string' ? v.slice(0, max) : '');
 const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
 
+/** A steady number from an id, for note colour and tilt. */
+export const hash = (id) => [...id].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7);
+
 export function makeTask(t = {}) {
+  const id = str(t.id, 40) || uid();
   const scope = SCOPES.includes(t.scope) ? t.scope : 'day';
   const date = scope === 'none' ? null : periodKey(scope, isISO(t.date) ? t.date : today());
   const isDay = scope === 'day';
   const repeat = isDay && REPEATS.includes(t.repeat) ? t.repeat : 'none';
   return {
-    id: str(t.id, 40) || uid(),
+    id,
+    color: COLORS.includes(t.color) ? t.color : COLORS[hash(id) % COLORS.length],
     title: str(t.title, 300).trim() || 'Untitled',
     notes: str(t.notes),
     scope,
@@ -72,7 +79,7 @@ export const replaceState = (raw) => { state = normalise(raw); };
 
 export function load() {
   try {
-    replaceState(JSON.parse(localStorage.getItem(KEY)));
+    replaceState(JSON.parse(localStorage.getItem(KEY) ?? localStorage.getItem(OLD_KEY)));
   } catch {
     replaceState({});
   }

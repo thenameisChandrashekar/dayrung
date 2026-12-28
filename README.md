@@ -1,13 +1,14 @@
-# Dayrung
+# Ladder
 
 Plan your day, week and month, keep your habits, and climb toward your goals.
-Each day is a rung; your goals are the ladder.
+Tasks are sticky notes, each day is a rung, and your goals are at the top.
 
 **Live app:** https://thenameischandrashekar.github.io/dayrung/
 
 ## What it does
 
-- **Day:** an hour-by-hour ladder. Click a rung to add a task, or drag a task to the time you want.
+- **Sticky notes:** every task is a note. Pick its colour, and pin the important ones.
+- **Day:** a board of notes beside an hour-by-hour ladder. Click a rung to add a task, or drag a task to the time you want.
 - **Week and month:** list what you want done in that period, then move each item onto a day.
 - **Quick add:** type `Gym tomorrow 7am for 45 min`, `Pay rent 5 jan`, `Team sync every tuesday 10am` or `Finish report this week`. Add `!` for important.
 - **Repeating tasks:** every day, weekday, week or month.
@@ -43,4 +44,4 @@ npm test    # needs Node 20 or later
 
 GitHub Pages serves the `main` branch, so pushing to `main` publishes the app.
 
-Fonts: Bricolage Grotesque and Instrument Sans, both under the SIL Open Font License (see `fonts/`).
+Fonts: Bricolage Grotesque, Instrument Sans and Kalam, all under the SIL Open Font License (see `fonts/`).

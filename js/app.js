@@ -30,7 +30,7 @@ const link = (view, date) => `#${view}${date && date !== D.today() ? '/' + date 
 // ---------- Saving ----------
 
 function commit() {
-  if (!S.save()) toast('This browser is not letting Dayrung save. Download a backup from Settings.');
+  if (!S.save()) toast('This browser is not letting Ladder save. Download a backup from Settings.');
   render();
 }
 
@@ -56,14 +56,19 @@ function taskRow(t, { showDate = false, ghost = false } = {}) {
     t.repeat !== 'none' && REPEAT[t.repeat],
     goal && ui.view !== 'goals' && goal.title,
   ].filter(Boolean);
-  const body = `<span class="title">${t.important ? '<b class="flag" title="Important">!</b> ' : ''}${esc(t.title)}</span>
+  const body = `${t.important ? '<span class="sr">Important: </span>' : ''}<span class="title">${esc(t.title)}</span>
     ${meta.length ? `<span class="meta">${meta.map((m) => `<span>${esc(m)}</span>`).join('')}</span>` : ''}`;
-  if (ghost) return `<li class="task ghost"><button class="open" data-act="edit" data-id="${esc(t.id)}">${body}</button></li>`;
-  return `<li class="task ${t.done ? 'done' : ''}" draggable="true" data-drag="${esc(t.id)}">
-    <button class="check" role="checkbox" aria-checked="${t.done}" aria-label="${esc(t.title)}" data-act="toggle" data-id="${esc(t.id)}"></button>
+  if (ghost) return `<li class="note ghost"><button class="open" data-act="edit" data-id="${esc(t.id)}">${body}</button></li>`;
+  const tilt = ((S.hash(t.id) % 5) - 2) * 0.5; // a slight, steady lean per note
+  return `<li class="note ${t.color} ${t.done ? 'done' : ''} ${t.important ? 'pinned' : ''}" style="--tilt:${tilt}deg" draggable="true" data-drag="${esc(t.id)}">
     <button class="open" data-act="edit" data-id="${esc(t.id)}">${body}</button>
+    <button class="check" role="checkbox" aria-checked="${t.done}" aria-label="${esc(t.title)}" data-act="toggle" data-id="${esc(t.id)}"></button>
   </li>`;
 }
+
+/** An empty note at the end of a board, for adding one. */
+const blankNote = (scope, date) =>
+  `<li class="note blank"><button class="open" data-act="add-on" data-scope="${scope}" data-date="${date}">Add a note</button></li>`;
 
 function periodLabel(t) {
   if (t.scope === 'week') return `Week of ${D.fmtShort(t.date)}`;
@@ -71,8 +76,8 @@ function periodLabel(t) {
   return D.fmtRelative(t.date);
 }
 
-const taskList = (tasks, empty, opts) =>
-  tasks.length ? `<ul class="tasks">${tasks.map((t) => taskRow(t, opts)).join('')}</ul>` : `<p class="empty">${empty}</p>`;
+const board = (tasks, scope, date, ghosts = []) =>
+  `<ul class="notes">${tasks.map((t) => taskRow(t)).join('')}${ghosts.map((t) => taskRow(t, { ghost: true })).join('')}${blankNote(scope, date)}</ul>`;
 
 function header(title, sub, prev, next, isNow) {
   return `<header class="head">
@@ -130,18 +135,16 @@ function dayView() {
   return `${header(D.fmtLong(iso), sub, D.addDays(iso, -1), D.addDays(iso, 1), isToday)}
     ${isToday ? lateBanner() : ''}
     <div class="day">
-      <section class="ladder-wrap" aria-label="Schedule">${ladder(iso, timed, ghosts.filter((t) => t.time), isToday)}</section>
       <div class="day-side">
         <section class="drop" data-drop="day" data-date="${iso}" data-untimed="1">
-          <h2>Any time</h2>
-          ${loose.length || ghosts.some((t) => !t.time)
-            ? `<ul class="tasks">${loose.map((t) => taskRow(t)).join('')}${ghosts.filter((t) => !t.time).map((t) => taskRow(t, { ghost: true })).join('')}</ul>`
-            : '<p class="empty">Tasks without a set time wait here. Drag one onto the ladder, or open it to set a time.</p>'}
+          <h2>Any time ${isToday ? 'today' : 'this day'}</h2>
+          ${board(loose, 'day', iso, ghosts.filter((t) => !t.time))}
         </section>
         <section><h2>Habits</h2>${habitTicks(iso)}</section>
         ${week.length ? `<section><h2>Still open this week</h2>
-          <ul class="tasks">${week.map((t) => taskRow(t)).join('')}</ul></section>` : ''}
+          <ul class="notes">${week.map((t) => taskRow(t)).join('')}</ul></section>` : ''}
       </div>
+      <section class="ladder-wrap" aria-label="Schedule"><h2>By the hour</h2>${ladder(iso, timed, ghosts.filter((t) => t.time), isToday)}</section>
     </div>`;
 }
 
@@ -157,7 +160,7 @@ function ladder(iso, timed, ghosts, isToday) {
   }).join('');
   const planks = items.map(({ t, start, lane, lanes }) => {
     const height = Math.max(28, Math.min((t.dur / 60) * HOUR, (to - from) * HOUR - top(start)) - 3);
-    return `<div class="plank ${t.done ? 'done' : ''} ${t.important ? 'important' : ''} ${height < 40 ? 'short' : ''}" draggable="true" data-drag="${esc(t.id)}"
+    return `<div class="plank ${t.color} ${t.done ? 'done' : ''} ${t.important ? 'important' : ''} ${height < 40 ? 'short' : ''} ${lanes > 1 ? 'shared' : ''}" draggable="true" data-drag="${esc(t.id)}"
       style="top:${top(start) + 1}px;height:${height}px;left:${(lane / lanes) * 100}%;width:calc(${100 / lanes}% - 4px)">
       <button class="check" role="checkbox" aria-checked="${t.done}" aria-label="${esc(t.title)}" data-act="toggle" data-id="${esc(t.id)}"></button>
       <button class="open" data-act="edit" data-id="${esc(t.id)}"><span class="title">${esc(t.title)}</span>
@@ -192,15 +195,16 @@ function weekView() {
     ${days.includes(now) ? lateBanner() : ''}
     <section class="drop focus" data-drop="week" data-date="${days[0]}">
       <h2>To do some time this week</h2>
-      ${taskList(list, 'Put the week’s must-dos here first, then drag each one onto a day, or open it to pick a date.')}
+      <p class="empty">Stick the week’s must-dos here first, then drag each one onto a day, or open it to pick a date.</p>
+      ${board(list, 'week', days[0])}
     </section>
     <div class="week">${days.map((d) => {
       const items = S.tasksFor('day', d);
       const ghosts = S.upcomingRepeats(d);
       return `<section class="drop ${d === now ? 'is-today' : ''} ${d < now ? 'past' : ''}" data-drop="day" data-date="${d}">
         <h2><a href="${link('day', d)}">${D.fmtDow(d)} <b>${Number(d.slice(8))}</b></a></h2>
-        <ul class="tasks">${items.map((t) => taskRow(t)).join('')}${ghosts.map((t) => taskRow(t, { ghost: true })).join('')}</ul>
-        <button class="add" data-act="add-on" data-date="${d}" aria-label="Add a task on ${D.fmtLong(d)}">Add</button>
+        <ul class="notes">${items.map((t) => taskRow(t)).join('')}${ghosts.map((t) => taskRow(t, { ghost: true })).join('')}</ul>
+        <button class="add" data-act="add-on" data-scope="day" data-date="${d}" aria-label="Add a task on ${D.fmtLong(d)}">Add</button>
       </section>`;
     }).join('')}</div>`;
 }
@@ -215,7 +219,8 @@ function monthView() {
   return `${header(D.fmtMonth(ui.date), '', D.addMonths(D.monthStart(ui.date), -1), D.addMonths(D.monthStart(ui.date), 1), now.startsWith(month))}
     <section class="drop focus" data-drop="month" data-date="${D.monthStart(ui.date)}">
       <h2>To do some time this month</h2>
-      ${taskList(list, 'Write down what this month is for. Once you know the date, drag it there or open it to pick one.')}
+      <p class="empty">What is this month for? Once you know the date, drag a note there or open it to pick one.</p>
+      ${board(list, 'month', D.monthStart(ui.date))}
     </section>
     <div class="month">
       ${DOW.map(([, n]) => `<div class="dow">${n}</div>`).join('')}
@@ -223,7 +228,7 @@ function monthView() {
         const items = [...S.tasksFor('day', d), ...S.upcomingRepeats(d).map((t) => ({ ...t, ghost: true }))];
         return `<div class="cell drop ${d.startsWith(month) ? '' : 'out'} ${d === now ? 'is-today' : ''}" data-drop="day" data-date="${d}">
           <a href="${link('day', d)}" aria-label="${D.fmtLong(d)}, ${plural(items.length, 'task')}"><b>${Number(d.slice(8))}</b></a>
-          ${items.slice(0, 3).map((t) => `<button class="chip ${t.done ? 'done' : ''} ${t.ghost ? 'ghost' : ''} ${t.important ? 'important' : ''}" ${t.ghost ? '' : `draggable="true" data-drag="${esc(t.id)}"`} data-act="edit" data-id="${esc(t.id)}">${esc(t.title)}</button>`).join('')}
+          ${items.slice(0, 3).map((t) => `<button class="chip ${t.color} ${t.done ? 'done' : ''} ${t.ghost ? 'ghost' : ''} ${t.important ? 'important' : ''}" ${t.ghost ? '' : `draggable="true" data-drag="${esc(t.id)}"`} data-act="edit" data-id="${esc(t.id)}">${esc(t.title)}</button>`).join('')}
           ${items.length > 3 ? `<a class="more" href="${link('day', d)}">${items.length - 3} more</a>` : ''}
           ${items.length ? `<span class="count" aria-hidden="true">${items.length}</span>` : ''}
         </div>`;
@@ -238,7 +243,7 @@ function habitsView() {
   const days = D.weekDays(now);
   const first = D.addDays(D.weekStart(now), -7 * 11);
   return `<header class="head"><div><h1>Habits</h1></div><button class="primary" data-act="new-habit">Add a habit</button></header>
-    ${S.state.habits.length ? '' : `<p class="empty big">A habit is something you want to keep doing, on the days you choose. Tick it off each day and Dayrung counts how many you’ve kept in a row. Start with one that takes five minutes.</p>`}
+    ${S.state.habits.length ? '' : `<p class="empty big">A habit is something you want to keep doing, on the days you choose. Tick it off each day and Ladder counts how many you’ve kept in a row. Start with one that takes five minutes.</p>`}
     <div class="habits">${S.state.habits.map((h) => {
       const rate = S.habitRate(h);
       const n = S.streak(h);
@@ -279,7 +284,7 @@ function goalsView() {
           <h2><button data-act="edit-goal" data-id="${esc(g.id)}">${esc(g.title)}</button></h2>
           <p class="goal-meta">${[steps.length ? `${done} of ${plural(steps.length, 'step')} done` : 'No steps yet', due].filter(Boolean).join(', ')}</p>
           ${g.why ? `<p class="why">${esc(g.why)}</p>` : ''}
-          ${steps.length ? `<ul class="tasks">${steps.map((t) => taskRow(t, { showDate: true })).join('')}</ul>` : ''}
+          ${steps.length ? `<ul class="notes">${steps.map((t) => taskRow(t, { showDate: true })).join('')}</ul>` : ''}
           ${habits.length ? `<p class="goal-habits">Kept up by ${habits.map((h) => `${esc(h.name)} (${S.habitRate(h).pct}%)`).join(', ')}</p>` : ''}
           <form class="step" data-goal="${esc(g.id)}"><input name="title" maxlength="300" aria-label="Next step for ${esc(g.title)}" placeholder="Next step, like “Outline chapter one friday”" autocomplete="off"><button>Add step</button></form>
           <button class="text" data-act="goal-done" data-id="${esc(g.id)}">${g.done ? 'Reopen this goal' : 'Mark as reached'}</button>
@@ -309,7 +314,7 @@ function render() {
   const active = document.activeElement?.closest?.('#view [data-act]');
   const refocus = active && { ...active.dataset };
   document.documentElement.dataset.theme = S.state.theme;
-  document.title = ui.view === 'day' ? 'Dayrung' : `${VIEWS[ui.view]} | Dayrung`;
+  document.title = ui.view === 'day' ? 'Ladder' : `${VIEWS[ui.view]} | Ladder`;
   $('#nav').innerHTML = Object.entries(VIEWS)
     .map(([k, label]) => `<a href="#${k}" ${k === ui.view ? 'aria-current="page"' : ''}>${label}</a>`).join('');
   $('#climb').innerHTML = climb();
@@ -397,8 +402,9 @@ const goalSelect = (value) => S.state.goals.length
 
 function taskDialog(t, isNew) {
   const durations = [...new Set([15, 30, 45, 60, 90, 120, 180, 240, t.dur])].sort((a, b) => a - b);
-  openDialog(isNew ? 'New task' : 'Edit task', `
-    ${field('Task', `<input name="title" value="${isNew ? '' : esc(t.title)}" maxlength="300" required autofocus>`)}
+  openDialog(isNew ? 'New note' : 'Edit note', `
+    ${field('What needs doing', `<input name="title" value="${isNew ? '' : esc(t.title)}" maxlength="300" required autofocus>`)}
+    <fieldset class="swatches"><legend>Note colour</legend>${S.COLORS.map((c) => `<label title="${c}"><input type="radio" name="color" value="${c}" ${c === t.color ? 'checked' : ''}><span class="${c}"><b class="sr">${c}</b></span></label>`).join('')}</fieldset>
     <div class="row">
       ${field('Plan it for', `<select name="scope">${options([['day', 'A day'], ['week', 'Some time in a week'], ['month', 'Some time in a month'], ['none', 'No date yet']], t.scope)}</select>`)}
       ${field('Date', `<input type="date" name="date" value="${t.date || ui.date}">`, 'has-date')}
@@ -412,7 +418,7 @@ function taskDialog(t, isNew) {
       ${goalSelect(t.goalId)}
     </div>
     ${field('Notes', `<textarea name="notes" rows="3" maxlength="2000">${esc(t.notes)}</textarea>`)}
-    <label class="tick"><input type="checkbox" name="important" ${t.important ? 'checked' : ''}> Important</label>`, {
+    <label class="tick"><input type="checkbox" name="important" ${t.important ? 'checked' : ''}> Important, pin it</label>`, {
     submit: isNew ? 'Add task' : 'Save',
     remove: isNew ? null : { act: 'delete-task', id: t.id },
     onSave(data) {
@@ -427,8 +433,8 @@ function taskDialog(t, isNew) {
     },
   });
   const form = $('form', dialog);
-  const sync = () => { form.dataset.scope = form.scope.value; };
-  form.scope.addEventListener('change', sync);
+  const sync = () => { form.dataset.scope = form.scope.value; form.className = `on-note ${form.color.value}`; };
+  form.addEventListener('change', sync);
   sync();
 }
 const newTask = (over) => taskDialog({ ...S.makeTask({ date: ui.date }), ...over }, true);
@@ -484,7 +490,7 @@ function settingsDialog() {
 
 function exportData() {
   const url = URL.createObjectURL(new Blob([JSON.stringify(S.state, null, 2)], { type: 'application/json' }));
-  Object.assign(document.createElement('a'), { href: url, download: `dayrung-backup-${D.today()}.json` }).click();
+  Object.assign(document.createElement('a'), { href: url, download: `ladder-backup-${D.today()}.json` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
@@ -500,14 +506,14 @@ async function restore(e) {
     commit();
     toast(`Restored ${plural(S.state.tasks.length, 'task')}, replacing what was here`, before);
   } catch {
-    $('.error', dialog).textContent = 'That file is not a Dayrung backup. Choose a file named dayrung-backup.';
+    $('.error', dialog).textContent = 'That file is not a Ladder backup. Choose a file named ladder-backup.';
     e.target.value = '';
   }
 }
 
 function lateDialog() {
   const late = S.overdue().sort((a, b) => a.date.localeCompare(b.date));
-  openDialog('Unfinished from earlier', `<ul class="tasks">${late.map((t) => taskRow(t, { showDate: true })).join('')}</ul>`, { submit: '' });
+  openDialog('Unfinished from earlier', `<ul class="notes">${late.map((t) => taskRow(t, { showDate: true })).join('')}</ul>`, { submit: '' });
 }
 
 // ---------- Actions ----------
@@ -528,7 +534,7 @@ const ACTIONS = {
   },
   edit: ({ id }) => { const t = S.getTask(id); if (dialog.open) dialog.close(); if (t) taskDialog(t, false); },
   'add-at': ({ time }) => newTask({ time }),
-  'add-on': ({ date }) => newTask({ date }),
+  'add-on': ({ scope, date }) => newTask({ scope, date }),
   'delete-task': ({ id }) => withUndo('Task deleted', () => S.removeTask(id)),
   carry: () => withUndo('Moved to now', () => S.carryForward()),
   'review-late': lateDialog,
