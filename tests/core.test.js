@@ -4,6 +4,7 @@ import * as D from '../js/dates.js';
 import { parseTask } from '../js/parse.js';
 import * as S from '../js/store.js';
 import * as M from '../js/merge.js';
+import * as G from '../js/google.js';
 
 const now = '2026-12-28'; // a Monday
 const p = (s, date) => parseTask(s, { now, date });
@@ -162,4 +163,24 @@ test('sync: losing the notes on a device is not mistaken for deleting them', () 
   S.load();
   assert.deepEqual(JSON.parse(box['ladder.sync']), { uid: 'u', cursor: 0, shadow: {} });
   delete globalThis.localStorage;
+});
+
+test('google login: only an answer this browser asked for is accepted', () => {
+  const token = (nonce) => `h.${Buffer.from(JSON.stringify({ nonce, name: 'चंद्र' })).toString('base64url')}.s`;
+  const trip = { state: 's', nonce: 'n', at: 1000 };
+  const read = (hash, saved = trip, now = 2000) => G.readAnswer(hash, saved, now);
+  assert.equal(read('#week/2026-12-28'), null);
+  assert.equal(read(''), null);
+  assert.equal(read(`#state=s&id_token=${token('n')}`).token, token('n'));
+  assert.equal(read(`#state=x&id_token=${token('n')}`).error, 'mismatch');
+  assert.equal(read(`#state=s&id_token=${token('other')}`).error, 'mismatch');
+  assert.equal(read(`#state=s&id_token=${token('n')}`, null).error, 'mismatch');
+  assert.equal(read(`#state=s&id_token=${token('n')}`, trip, 1e9).error, 'mismatch');
+  assert.equal(read('#state=s&error=access_denied').error, 'access_denied');
+});
+
+test('google login: browsers inside other apps are recognised', () => {
+  assert.equal(G.inAppBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605 Mobile/15E148 Instagram 300'), true);
+  assert.equal(G.inAppBrowser('Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/140 Mobile Safari/537.36'), false);
+  assert.equal(G.inAppBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605 Version/18.0 Mobile/15E148 Safari/604.1'), false);
 });

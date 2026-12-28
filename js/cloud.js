@@ -1,12 +1,14 @@
 // Sign-in and backup. The Firebase library loads only when someone signs in.
 import config from './firebase-config.js';
 import * as S from './store.js';
+import { goToGoogle, returnedFromGoogle } from './google.js';
 import { applyRemote, canon, fromRecords, outgoing, toRecords } from './merge.js';
 
 const META = 'ladder.sync';
 const OVERLAP = 120; // seconds re-read each time, so a slow write from another device is not missed
 
 export const available = !!config;
+const answer = available ? returnedFromGoogle() : null; // set when this visit is the trip back from Google
 // status: out, busy, saved, offline, error, expired
 export const account = { user: null, status: available ? 'out' : 'off', profile: null, savedAt: null };
 const PROFILE = 'ladder.profile'; // shown straight away on the next visit, before the login is confirmed
@@ -38,9 +40,10 @@ function readMeta() {
 }
 const writeMeta = (m) => localStorage.setItem(META, JSON.stringify(m));
 
-export function start(callback) {
+export function start(callback, onLogin) {
   onChange = callback;
   if (!available) return;
+  if (answer) finishGoogle().then(() => onLogin(null), (e) => onLogin(e));
   if (readMeta().uid) {
     account.status = 'busy';
     try {
@@ -64,7 +67,6 @@ export function connect() {
     const app = fb.initializeApp(config);
     auth = fb.initializeAuth(app, {
       persistence: [fb.indexedDBLocalPersistence, fb.browserLocalPersistence],
-      popupRedirectResolver: fb.browserPopupRedirectResolver,
     });
     db = fb.getFirestore(app);
     if (config.emulator) {
@@ -174,6 +176,18 @@ async function syncOnce(uid) {
 
 // ---------- Signing in and out ----------
 
+async function finishGoogle() {
+  if (answer.error) throw { code: `google/${answer.error}` };
+  setStatus('busy');
+  try {
+    await connect();
+    await fb.signInWithCredential(auth, fb.GoogleAuthProvider.credential(answer.token));
+  } catch (e) {
+    if (!account.user) setStatus(readMeta().uid ? 'expired' : 'out');
+    throw e;
+  }
+}
+
 const MESSAGES = {
   'auth/invalid-credential': 'That email and password do not match. If you signed up with Google, use the Google button.',
   'auth/wrong-password': 'That email and password do not match.',
@@ -184,13 +198,13 @@ const MESSAGES = {
   'auth/weak-password': 'Use a password with at least 6 characters.',
   'auth/too-many-requests': 'Too many tries. Wait a few minutes, or reset your password.',
   'auth/network-request-failed': 'You seem to be offline. Connect and try again.',
-  'auth/popup-blocked': 'Your browser blocked the Google window. Allow pop-ups for this site and try again.',
+  'google/access_denied': 'Google login was cancelled. You can try again, or use email and password.',
+  'google/mismatch': 'That Google login took too long or started in a different browser. Try again from here.',
   'auth/unauthorized-domain': 'Google login is not switched on for this web address yet.',
 };
-export const explain = (e) =>
-  ['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(e.code) ? '' : MESSAGES[e.code] || 'Logging in did not work. Try again in a minute.';
+export const explain = (e) => MESSAGES[e.code] || `Logging in did not work. Try again in a minute. (${e.code || 'unknown problem'})`;
 
-export const google = () => fb.signInWithPopup(auth, new fb.GoogleAuthProvider());
+export const google = () => goToGoogle(config.googleClientId);
 export const signIn = (email, password) => fb.signInWithEmailAndPassword(auth, email, password);
 export async function signUp(email, password) {
   const { user } = await fb.createUserWithEmailAndPassword(auth, email, password);

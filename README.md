@@ -31,7 +31,8 @@ The live app uses the Firebase project `ladder-9a260`. To run a copy with its ow
 1. Create a Firebase project on the free Spark plan and add a web app to it.
 2. In **Authentication**, turn on **Google** and **Email/Password**, and add `thenameischandrashekar.github.io` to the authorised domains.
 3. Create a **Firestore** database and publish the rules in `firestore.rules`.
-4. Put the web app's settings in `js/firebase-config.js`.
+4. In **Google Cloud > Google Auth Platform > Clients**, open the web client and add the app's exact address as an authorised redirect URI.
+5. Put the web app's settings and that client's ID in `js/firebase-config.js`.
 
 ## Run it locally
 

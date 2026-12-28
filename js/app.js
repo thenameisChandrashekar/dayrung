@@ -2,6 +2,7 @@ import * as D from './dates.js';
 import * as S from './store.js';
 import { parseTask } from './parse.js';
 import * as Cloud from './cloud.js';
+import { inAppBrowser } from './google.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -654,7 +655,14 @@ const ACTIONS = {
   'delete-goal': ({ id }) => withUndo('Goal deleted. Its steps are kept as tasks.', () => S.removeGoal(id)),
   settings: settingsDialog,
   account: accountDialog,
-  google: () => signInWith(Cloud.google),
+  google: () => {
+    if (inAppBrowser(navigator.userAgent)) {
+      $('.error', dialog).textContent = 'Google does not allow logging in inside another app’s browser. Open this page in Chrome or Safari and try again.';
+      return;
+    }
+    $('[data-act=google]', dialog).textContent = 'Opening Google…';
+    Cloud.google();
+  },
   'sign-up': () => signInWith(() => Cloud.signUp(...typed())),
   reset: async () => {
     const err = $('.error', dialog);
@@ -773,8 +781,13 @@ Cloud.start((changed) => {
   accountButton();
   if (Cloud.account.user && dialog.open && $('[name=password]', dialog)) dialog.close(); // already signed in
   if (!changed) return;
-  $('#toast').className = ''; // an older Undo would also undo what just arrived
+  if ($('#toast button')) $('#toast').className = ''; // an older Undo would also undo what just arrived
   render();
+}, (problem) => {
+  if (!problem) { toast(`Logged in as ${Cloud.account.user?.email || 'you'}. Your notes are being saved.`); return; }
+  accountDialog();
+  const err = $('.error', dialog);
+  if (err) err.textContent = Cloud.explain(problem);
 });
 navigator.storage?.persist?.().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
