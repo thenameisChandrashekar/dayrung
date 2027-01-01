@@ -12,6 +12,9 @@ const REPEATS = ['none', 'daily', 'weekdays', 'weekly', 'monthly'];
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const str = (v, max = 2000) => (typeof v === 'string' ? v.slice(0, max) : '');
+const area = (v) => (['work', 'personal'].includes(v) ? v : ''); // empty means: guess it from the words
+const yesNo = (v) => (typeof v === 'boolean' ? v : null); // null means: guess it
+const clock = (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(v || '') ? v : null);
 const iconName = (v) => (/^[a-z-]{1,40}$/.test(v || '') ? v : ''); // empty means: guess it from the words
 const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
 
@@ -28,6 +31,9 @@ export function makeTask(t = {}) {
     id,
     color: COLORS.includes(t.color) ? t.color : LIGHT[hash(id) % LIGHT.length],
     icon: iconName(t.icon),
+    area: area(t.area),
+    must: yesNo(t.must),
+    planned: t.planned === true, // made by a goal's day-by-day plan
     title: str(t.title, 300).trim() || 'Untitled',
     notes: str(t.notes),
     scope,
@@ -52,6 +58,9 @@ export function makeHabit(h = {}) {
     id: str(h.id, 40) || uid(),
     name: str(h.name, 120).trim() || 'Untitled habit',
     icon: iconName(h.icon),
+    area: area(h.area),
+    must: yesNo(h.must),
+    time: clock(h.time),
     days: days.length ? days : [0, 1, 2, 3, 4, 5, 6],
     goalId: str(h.goalId, 40) || null,
     created: isISO(h.created) ? h.created : today(),
@@ -63,6 +72,7 @@ export const makeGoal = (g = {}) => ({
   id: str(g.id, 40) || uid(),
   title: str(g.title, 200).trim() || 'Untitled goal',
   icon: iconName(g.icon),
+  area: area(g.area),
   why: str(g.why, 600),
   due: isISO(g.due) ? g.due : null,
   done: !!g.done,
@@ -236,6 +246,29 @@ export function habitRate(h, days = 28, now = today()) {
   return { due, done, pct: due ? Math.round((done / due) * 100) : 0 };
 }
 
+// ---------- A goal, day by day ----------
+
+/**
+ * Spreads a goal's steps over the chosen weekdays. Each step is finished on the last
+ * day of its stretch; the days before it are practice. Returns [{ date, step, last }].
+ */
+export function planDays(steps, { start, end, days }, limit = 120) {
+  const dates = [];
+  for (let d = start; d <= end && dates.length < limit; d = addDays(d, 1)) if (days.includes(weekday(d))) dates.push(d);
+  const n = dates.length;
+  const k = steps.length;
+  if (!n || !k) return [];
+  if (n < k) return steps.map((_, s) => ({ date: dates[Math.floor((s * n) / k)], step: s, last: true }));
+  const out = [];
+  let from = 0;
+  for (let s = 0; s < k; s++) {
+    const to = Math.ceil(((s + 1) * n) / k);
+    for (let i = from; i < to; i++) out.push({ date: dates[i], step: s, last: i === to - 1 });
+    from = to;
+  }
+  return out;
+}
+
 // ---------- Goals and progress ----------
 
 export const goalSteps = (id) => state.tasks.filter((t) => t.goalId === id);
@@ -245,10 +278,10 @@ export function removeGoal(id) {
   for (const x of [...state.tasks, ...state.habits]) if (x.goalId === id) x.goalId = null;
 }
 
-export function dayProgress(iso) {
+export function dayProgress(iso, keep = () => true) {
   const items = [
-    ...tasksFor('day', iso).map((t) => t.done),
-    ...habitsFor(iso).map((h) => !!h.log[iso]),
+    ...tasksFor('day', iso).filter(keep).map((t) => t.done),
+    ...habitsFor(iso).filter(keep).map((h) => !!h.log[iso]),
   ];
   return { total: items.length, done: items.filter(Boolean).length };
 }

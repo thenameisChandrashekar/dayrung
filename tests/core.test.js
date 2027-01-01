@@ -5,7 +5,7 @@ import { parseTask } from '../js/parse.js';
 import * as S from '../js/store.js';
 import * as M from '../js/merge.js';
 import * as G from '../js/google.js';
-import { iconFor, LIBRARY } from '../js/library.js';
+import { guessArea, iconFor, isMust, LIBRARY } from '../js/library.js';
 import { ICONS } from '../js/icons.js';
 
 const now = '2026-12-28'; // a Monday
@@ -232,4 +232,27 @@ test('longest habit streak survives a later miss and skips rest days', () => {
 test('white is the default look', () => {
   S.replaceState({ theme: 'auto' });
   assert.equal(S.state.theme, 'light');
+});
+
+test('sections: work and personal are told apart, and medicines and bills are not to be missed', () => {
+  const work = ['Fix all the mismatches in FAAS', 'Solve LeetCode problem 3', 'Team meeting', 'Prepare a roadMap for Prinica enterprices', 'Prepare Java video', 'Client call'];
+  const personal = ['Apply hair serum morning', 'Buy groceries', 'Morning 5km walk', 'Call my parents', 'Pay the rent'];
+  for (const title of work) assert.equal(guessArea({ title }), 'work', title);
+  for (const title of personal) assert.equal(guessArea({ title }), 'personal', title);
+  for (const name of ['Take Dutandro tablet after dinner', 'Pay the electricity bill', 'Take 1 table spoon husk of Isabgol before sleeping']) assert.equal(isMust({ name }), true, name);
+  assert.equal(isMust({ name: 'Morning walk' }), false);
+  assert.equal(isMust({ name: 'Take tablet', must: false }), false);
+  assert.equal(S.makeHabit({ time: '25:00', area: 'x', must: 'yes' }).must, null);
+});
+
+test('goal plan: steps spread over the chosen days and each ends its own stretch', () => {
+  const week = { start: '2027-01-04', end: '2027-01-17', days: [1, 3, 5] };
+  const p2 = S.planDays(['A', 'B'], week);
+  assert.deepEqual(p2.map((x) => x.date), ['2027-01-04', '2027-01-06', '2027-01-08', '2027-01-11', '2027-01-13', '2027-01-15']);
+  assert.deepEqual(p2.map((x) => x.step), [0, 0, 0, 1, 1, 1]);
+  assert.deepEqual(p2.map((x) => x.last), [false, false, true, false, false, true]);
+  const tight = S.planDays(['A', 'B', 'C', 'D'], { start: '2027-01-04', end: '2027-01-05', days: [1, 2] });
+  assert.deepEqual(tight.map((x) => x.date), ['2027-01-04', '2027-01-04', '2027-01-05', '2027-01-05']);
+  assert.deepEqual(S.planDays(['A'], { start: '2027-01-05', end: '2027-01-04', days: [1] }), []);
+  for (let k = 1; k < 9; k++) assert.equal(S.planDays(Array(k).fill('x'), week).filter((x) => x.last).length, k);
 });

@@ -13,6 +13,9 @@ Tasks are sticky notes, each day is a rung, and your goals are at the top.
 - **Quick add:** type `Gym tomorrow 7am for 45 min`, `Pay rent 5 jan`, `Team sync every tuesday 10am` or `Finish report this week`. Add `!` for important.
 - **Repeating tasks:** every day, weekday, week or month.
 - **Unfinished work:** move it all to the current day, week or month in one click.
+- **Sections:** Work, Personal and Don't miss. Items are sorted by their words, and can be moved. Add `#work` or `#personal` when typing.
+- **Don't miss:** medicines and bills stay at the top of the day with their times, and can be added to Google Calendar for a phone reminder.
+- **Goal plans:** choose days, a time and an end date, and each day gets something small to do.
 - **Ready-made:** 12 categories of habits, tasks and goals with pictures. Tap to add, or write your own and it gets a fitting picture.
 - **Streaks:** days in a row, medals, daily and six-month charts, and how well each habit is kept.
 - **Habits:** choose the days, tick them off, and see streaks and the last 12 weeks.

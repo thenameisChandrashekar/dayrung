@@ -3,14 +3,32 @@
 import { ICONS } from './icons.js';
 
 const split = (s) => s.trim().split('\n').map((l) => l.trim().split('|'));
+const WORK = ['work', 'meetings', 'coding'];
 const cat = (id, name, icon, habits, tasks, goals) => ({
-  id, name, icon,
+  id, name, icon, area: WORK.includes(id) ? 'work' : 'personal', must: id === 'must',
   habit: split(habits).map(([i, text]) => ({ icon: i, text })),
   task: split(tasks).map(([i, text, dur]) => ({ icon: i, text, dur: Number(dur) || 30 })),
   goal: split(goals).map(([i, text, steps]) => ({ icon: i, text, steps: steps.split(';').map((x) => x.trim()) })),
 });
 
 export const LIBRARY = [
+  cat('must', 'Don’t miss', 'bell-ringing', `
+    pill|Take my morning medicine
+    pill|Take medicine after lunch
+    pill|Take medicine after dinner
+    heartbeat|Check my blood pressure
+    drop|Check my sugar level
+    orange|Take my vitamins
+    fire|Turn off the gas at night
+    house|Lock the doors at night`, `
+    receipt|Pay the internet bill|10
+    bank|Pay the EMI|10
+    identification-card|Renew my insurance|30
+    stethoscope|Go to my doctor’s appointment|60
+    graduation-cap|Pay the school fees|15
+    identification-card|Renew an ID or licence|45`, `
+    pill|Never miss my medicines|List them with their times; Set a time for each in Ladder; Finish one full week; Finish one full month
+    receipt|Pay every bill on time|List all bills and due dates; Set up auto-pay where I can; Finish one month with no late fee; Finish three months`),
   cat('fitness', 'Fitness', 'barbell', `
     person-simple-walk|Morning walk
     barbell|Gym workout
@@ -109,6 +127,19 @@ export const LIBRARY = [
     chart-line-up|Get promoted|List my achievements; Agree on goals with my manager; Lead one project; Ask for feedback; Have the conversation
     briefcase|Find a better job|Update my resume; Update my profile; Apply to ten jobs; Prepare for interviews; Accept an offer
     rocket-launch|Finish my big project|Write the plan; Finish the first half; Review it; Finish the second half; Deliver it`),
+  cat('meetings', 'Meetings and team', 'users-three', `
+    chat-circle|Reply to my team
+    calendar-check|Prepare for today’s meetings
+    notebook|Send meeting notes
+    hand-heart|Thank a colleague`, `
+    users-three|Daily stand-up|15
+    chat-circle|One-to-one with my manager|30
+    phone-call|Client call|45
+    notebook|Write the meeting agenda|15
+    envelope|Send the weekly update|20
+    briefcase|Interview a candidate|45`, `
+    users-three|Run better meetings|Write an agenda every time; Keep them under 30 minutes; Send notes the same day; Ask the team for feedback
+    presentation-chart|Speak with confidence|Speak up in one meeting; Present to my team; Present to a bigger group; Lead a client meeting`),
   cat('money', 'Money', 'piggy-bank', `
     wallet|Write down what I spent
     piggy-bank|Save a little today
@@ -215,7 +246,11 @@ const WORDS = [
 ].map(([icon, words]) => [icon, new RegExp(`\\b(?:${words})\\b`, 'i')]);
 
 const KNOWN = new Map();
-for (const c of LIBRARY) for (const kind of ['habit', 'task', 'goal']) for (const x of c[kind]) KNOWN.set(x.text.toLowerCase(), x.icon);
+const KNOWN_AREA = new Map();
+for (const c of LIBRARY) for (const kind of ['habit', 'task', 'goal']) for (const x of c[kind]) {
+  KNOWN.set(x.text.toLowerCase(), x.icon);
+  KNOWN_AREA.set(x.text.toLowerCase(), c.area);
+}
 
 /** The picture for an item: the one chosen, or the best guess from its words. */
 export function iconFor(item, fallback = 'check-circle') {
@@ -223,5 +258,19 @@ export function iconFor(item, fallback = 'check-circle') {
   const text = item.title || item.name || '';
   return KNOWN.get(text.toLowerCase()) || WORDS.find(([, re]) => re.test(text))?.[0] || fallback;
 }
+
+const WORK_ICONS = ['code', 'terminal-window', 'laptop', 'briefcase', 'presentation-chart', 'rocket-launch', 'chart-line-up'];
+const WORK_WORDS = /\b(?:work|office|client|customer|manager|boss|colleagues?|sprint|jira|stand-?up|meetings?|deadline|java|python|sql|api|interviews?|project|enterpr\w+|faas|road ?map|presentation|invoice|e-?mails?|mismatch\w*)\b/i;
+
+/** 'work' or 'personal': the section chosen, or the best guess from the words. */
+export function guessArea(item) {
+  const text = (item.title || item.name || '').toLowerCase();
+  return KNOWN_AREA.get(text) || (WORK_WORDS.test(text) || WORK_ICONS.includes(iconFor(item)) ? 'work' : 'personal');
+}
+
+/** Medicines, bills and appointments belong in Don't miss unless someone says otherwise. */
+const MUST_ICONS = ['pill', 'syringe', 'stethoscope', 'receipt', 'credit-card', 'bell-ringing'];
+const MUST_WORDS = /\b(?:medicines?|tablets?|syrup|husk|isabgol|insulin|dose|bills?|emi|due date)\b/i;
+export const isMust = (item) => item.must ?? (MUST_ICONS.includes(iconFor(item)) || MUST_WORDS.test(item.title || item.name || ''));
 
 export const picture = (name) => `<svg class="pic" viewBox="0 0 256 256" aria-hidden="true">${ICONS[name] || ICONS['check-circle']}</svg>`;
