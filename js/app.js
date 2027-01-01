@@ -3,6 +3,8 @@ import * as S from './store.js';
 import { parseTask } from './parse.js';
 import * as Cloud from './cloud.js';
 import { inAppBrowser } from './google.js';
+import { ICONS } from './icons.js';
+import { iconFor, LIBRARY, picture } from './library.js';
 import { buzz, chime, confetti } from './cheer.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -10,10 +12,11 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 const HOUR = 56; // height of one hour on the ladder, in px
-const VIEWS = { day: 'Day', week: 'Week', month: 'Month', habits: 'Habits', goals: 'Goals' };
+const VIEWS = { day: 'Day', week: 'Week', month: 'Month', habits: 'Habits', goals: 'Goals', streaks: 'Streaks' };
+const NAV_ICONS = { day: 'sun', week: 'calendar-dots', month: 'calendar-blank', habits: 'repeat', goals: 'target', streaks: 'fire' };
 const REPEAT = { none: 'Does not repeat', daily: 'Every day', weekdays: 'Every weekday', weekly: 'Every week', monthly: 'Every month' };
 // Notes are stored under their first colour names; these are the shades people see
-const COLOR_NAMES = { yellow: 'White', pink: 'Mint', green: 'Sage', orange: 'Grey', blue: 'Black', lilac: 'Forest' };
+const COLOR_NAMES = { yellow: 'White', pink: 'Mist', green: 'Mint', orange: 'Grey', blue: 'Black', lilac: 'Forest' };
 const DOW = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
 
 let drag = null; // the note being dragged
@@ -64,7 +67,7 @@ function taskRow(t, { showDate = false, ghost = false } = {}) {
     t.repeat !== 'none' && REPEAT[t.repeat],
     goal && ui.view !== 'goals' && goal.title,
   ].filter(Boolean);
-  const body = `${t.important ? '<span class="sr">Important: </span>' : ''}<span class="title">${esc(t.title)}</span>
+  const body = `${t.important ? '<span class="sr">Important: </span>' : ''}${picture(iconFor(t))}<span class="title">${esc(t.title)}</span>
     ${meta.length ? `<span class="meta">${meta.map((m) => `<span>${esc(m)}</span>`).join('')}</span>` : ''}`;
   if (ghost) return `<li class="note ghost"><button class="open" data-act="edit" data-id="${esc(t.id)}">${body}</button></li>`;
   const tilt = ((S.hash(t.id) % 5) - 2) * 0.5; // a slight, steady lean per note
@@ -76,7 +79,7 @@ function taskRow(t, { showDate = false, ghost = false } = {}) {
 
 /** An empty note at the end of a board, for adding one. */
 const blankNote = (scope, date) =>
-  `<li class="note blank"><button class="open" data-act="add-on" data-scope="${scope}" data-date="${date}">Add a note</button></li>`;
+  `<li class="note blank"><button class="open" data-act="add-on" data-scope="${scope}" data-date="${date}">${picture('plus')}Add a note</button></li>`;
 
 function periodLabel(t) {
   if (t.scope === 'week') return `Week of ${D.fmtShort(t.date)}`;
@@ -107,19 +110,21 @@ function lateBanner() {
     : '';
 }
 
+const addHabitTile = `<li class="add-tile"><button data-act="new-habit">${picture('plus')}<span>Add a habit</span></button></li>`;
+
 function habitTicks(iso) {
   const habits = S.habitsFor(iso);
   const future = iso > D.today();
   if (!habits.length) {
     return S.state.habits.length
       ? '<p class="empty">No habits scheduled for this day.</p>'
-      : '<p class="empty">Things you repeat, like reading or a walk, live here. <button class="text" data-act="new-habit">Add a habit</button></p>';
+      : `<ul class="ticks">${addHabitTile}</ul>`;
   }
   return `<ul class="ticks">${habits.map((h) => {
     const n = S.streak(h);
     return `<li><button role="checkbox" aria-checked="${!!h.log[iso]}" ${future ? 'disabled' : ''} data-act="habit" data-id="${esc(h.id)}" data-date="${iso}">
-      <i aria-hidden="true"></i><span>${esc(h.name)}</span>${n > 1 ? `<small>${n} in a row</small>` : ''}</button></li>`;
-  }).join('')}</ul>`;
+      ${picture(iconFor(h))}<span>${esc(h.name)}</span><small>${n > 1 ? `${n} in a row` : ''}</small><i aria-hidden="true"></i></button></li>`;
+  }).join('')}${addHabitTile}</ul>`;
 }
 
 // ---------- Progress: the day as a climb ----------
@@ -139,6 +144,27 @@ function progress(iso) {
 }
 
 // ---------- Day ----------
+
+/** Titles used before, most often first, then a few from the library. */
+function usedBefore() {
+  const seen = new Map();
+  for (const t of S.state.tasks) {
+    const key = t.title.toLowerCase();
+    const x = seen.get(key) || { text: t.title, icon: t.icon, dur: t.dur, n: 0 };
+    x.n++;
+    seen.set(key, x);
+  }
+  return [...seen.values()].reverse().sort((a, b) => b.n - a.n);
+}
+
+function quickPicks(tasks, iso) {
+  const here = new Set(tasks.map((t) => t.title.toLowerCase()));
+  const mine = usedBefore().filter((x) => x.n > 1).slice(0, 3);
+  const ready = ['home', 'work', 'learning', 'fitness', 'people', 'money', 'coding', 'mind'].map((id) => LIBRARY.find((c) => c.id === id).task[0]);
+  const picks = [...mine, ...ready].filter((x) => !here.has(x.text.toLowerCase())).slice(0, 6);
+  return `<div class="picks"><h3>Tap to add</h3><ul>${picks.map((x) => `<li><button data-act="quick-pick" data-text="${esc(x.text)}" data-dur="${x.dur}" data-date="${iso}">${picture(iconFor({ title: x.text, icon: x.icon }))}${esc(x.text)}</button></li>`).join('')}
+    <li><button class="more-picks" data-act="add-on" data-scope="day" data-date="${iso}">See all</button></li></ul></div>`;
+}
 
 function dayView() {
   const iso = ui.date;
@@ -164,6 +190,7 @@ function dayView() {
         <section class="drop" data-drop="day" data-date="${iso}" data-untimed="1">
           <h2>Any time ${isToday ? 'today' : 'this day'}</h2>
           ${board(loose, 'day', iso, ghosts.filter((t) => !t.time))}
+          ${iso >= D.today() ? quickPicks(all, iso) : ''}
         </section>
         <section><h2>Habits</h2>${habitTicks(iso)}</section>
         ${week.length ? `<section><h2>Still open this week</h2>
@@ -188,7 +215,7 @@ function ladder(iso, timed, ghosts, isToday) {
     return `<div class="plank ${t.color} ${t.done ? 'done' : ''} ${t.important ? 'important' : ''} ${height < 40 ? 'short' : ''} ${lanes > 1 ? 'shared' : ''}" draggable="true" data-drag="${esc(t.id)}"
       style="top:${top(start) + 1}px;height:${height}px;left:${(lane / lanes) * 100}%;width:calc(${100 / lanes}% - 4px)">
       <button class="check" role="checkbox" aria-checked="${t.done}" aria-label="${esc(t.title)}" data-act="toggle" data-id="${esc(t.id)}"></button>
-      <button class="open" data-act="edit" data-id="${esc(t.id)}"><span class="title">${esc(t.title)}</span>
+      <button class="open" data-act="edit" data-id="${esc(t.id)}"><span class="title">${picture(iconFor(t))}${esc(t.title)}</span>
         <span class="meta">${D.fmtTime(t.time)}, ${D.fmtDuration(t.dur)}</span></button></div>`;
   }).join('');
   const previews = ghosts.map((t) => `<div class="plank ghost" style="top:${top(D.toMinutes(t.time)) + 1}px;height:${Math.max(28, (t.dur / 60) * HOUR - 3)}px;left:0;width:calc(100% - 4px)">
@@ -263,12 +290,15 @@ function monthView() {
 
 // ---------- Habits ----------
 
+/** The first choice from several categories, for an empty page. */
+const starters = (kind) => `<ul class="starters">${LIBRARY.slice(0, 8).map((c) => `<li><button data-act="browse" data-kind="${kind}" data-cat="${c.id}">${picture(c.icon)}<span>${esc(c.name)}</span></button></li>`).join('')}</ul>`;
+
 function habitsView() {
   const now = D.today();
   const days = D.weekDays(now);
   const first = D.addDays(D.weekStart(now), -7 * 11);
   return `<header class="head"><div><h1>Habits</h1></div><button class="primary" data-act="new-habit">Add a habit</button></header>
-    ${S.state.habits.length ? '' : `<p class="empty big">A habit is something you want to keep doing, on the days you choose. Tick it off each day and Ladder counts how many you’ve kept in a row. Start with one that takes five minutes.</p>`}
+    ${S.state.habits.length ? '' : `<p class="empty big">A habit is something you want to keep doing, on the days you choose. Tick it off each day and Ladder counts how many you’ve kept in a row. Pick one that takes five minutes to start.</p>${starters('habit')}`}
     <div class="habits">${S.state.habits.map((h) => {
       const rate = S.habitRate(h);
       const n = S.streak(h);
@@ -279,7 +309,7 @@ function habitsView() {
         return `<i class="${cls}" title="${D.fmtShort(d)}${h.log[d] ? ', done' : ''}"></i>`;
       }).join('');
       return `<article class="habit">
-        <div class="habit-name"><h2><button data-act="edit-habit" data-id="${esc(h.id)}">${esc(h.name)}</button></h2>
+        <span class="tile">${picture(iconFor(h))}</span><div class="habit-name"><h2><button data-act="edit-habit" data-id="${esc(h.id)}">${esc(h.name)}</button></h2>
           <p>${n ? `${plural(n, 'day')} in a row` : 'No streak yet'}${rate.due ? `. Kept ${rate.pct}% of the last 4 weeks` : ''}${goal ? `. For ${esc(goal.title)}` : ''}</p></div>
         <div class="habit-week">${days.map((d) => `<button role="checkbox" aria-checked="${!!h.log[d]}" class="${S.isDue(h, d) ? '' : 'rest'} ${d === now ? 'is-today' : ''}" ${d > now ? 'disabled' : ''}
           data-act="habit" data-id="${esc(h.id)}" data-date="${d}" aria-label="${esc(h.name)}, ${D.fmtLong(d)}"><span>${D.fmtDow(d).slice(0, 2)}</span><i></i></button>`).join('')}</div>
@@ -293,7 +323,7 @@ function habitsView() {
 function goalsView() {
   const goals = [...S.state.goals].sort((a, b) => a.done - b.done || (a.due || '9').localeCompare(b.due || '9'));
   return `<header class="head"><div><h1>Goals</h1></div><button class="primary" data-act="new-goal">Add a goal</button></header>
-    ${goals.length ? '' : '<p class="empty big">Name something you want to reach, then break it into steps. Each finished step lights a rung on its ladder. Steps can go straight into your day, week or month.</p>'}
+    ${goals.length ? '' : '<p class="empty big">Name something you want to reach, then break it into steps. Each finished step lights a rung on its ladder. Pick a ready-made goal and its steps come with it.</p>' + starters('goal')}
     <div class="goals">${goals.map((g) => {
       const steps = S.goalSteps(g.id).sort((a, b) => a.done - b.done || (a.date || '9').localeCompare(b.date || '9'));
       const done = steps.filter((t) => t.done).length;
@@ -306,6 +336,7 @@ function goalsView() {
         <div class="goal-ladder" role="img" aria-label="${done} of ${plural(steps.length, 'step')} done">
           ${Array.from({ length: count || 5 }, (_, i) => `<i class="${i < lit || g.done ? 'lit' : ''}"></i>`).reverse().join('')}</div>
         <div class="goal-body">
+          <span class="tile">${picture(iconFor(g, 'target'))}</span>
           <h2><button data-act="edit-goal" data-id="${esc(g.id)}">${esc(g.title)}</button></h2>
           <p class="goal-meta">${[steps.length ? `${done} of ${plural(steps.length, 'step')} done` : 'No steps yet', due].filter(Boolean).join(', ')}</p>
           ${g.why ? `<p class="why">${esc(g.why)}</p>` : ''}
@@ -316,6 +347,103 @@ function goalsView() {
         </div></article>`;
     }).join('')}</div>`;
 }
+
+// ---------- Streaks ----------
+
+const MEDALS = [3, 7, 14, 21, 30, 50, 100, 200, 365];
+
+function streaksView() {
+  const now = D.today();
+  const w = S.wins();
+  const days = S.finished();
+  const heading = '<header class="head"><div><h1>Streaks</h1></div></header>';
+  if (!w.total) {
+    return `${heading}<div class="first-streak">${picture('fire')}<div><h2>Your first streak starts today</h2>
+      <p>Finish one task or habit and this page starts counting: days in a row, medals, and how each week compares.</p>
+      <a class="primary" href="#day">Go to today</a></div></div>`;
+  }
+  const safe = !!days[now];
+  const next = MEDALS.find((m) => m > w.row);
+  const say = w.row
+    ? `${safe ? 'Today is counted.' : 'Finish one thing today to keep it going.'} ${next ? `${plural(next - w.row, 'more day')} to your ${next}-day medal.` : 'You have every medal.'}`
+    : 'Finish one thing today to start a new streak.';
+  const change = w.week - w.lastWeek;
+  const strong = S.strongestDay();
+  const dayName = strong && ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][strong.day];
+  return `${heading}
+    <section class="flame ${w.row ? '' : 'cold'}">${picture('fire')}
+      <div><h2>${w.row ? `${plural(w.row, 'day')} in a row` : 'No streak right now'}</h2><p>${say}</p></div></section>
+    <section><h2>Medals</h2><ul class="medals">${MEDALS.map((m) => `<li class="${w.best >= m ? 'won' : ''}">${picture('medal')}<span>${m} days</span><span class="sr">${w.best >= m ? 'earned' : 'not earned yet'}</span></li>`).join('')}</ul></section>
+    <dl class="facts">
+      <div><dt>Longest streak</dt><dd>${plural(w.best, 'day')}</dd></div>
+      <div><dt>Finished this week</dt><dd>${w.week}</dd><p>${change === 0 ? 'Same as last week' : `${Math.abs(change)} ${change > 0 ? 'more' : 'fewer'} than all of last week`}</p></div>
+      <div><dt>Finished in total</dt><dd>${w.total}</dd></div>
+      ${strong ? `<div><dt>Strongest day</dt><dd>${dayName}</dd><p>About ${strong.average} finished each ${dayName}</p></div>` : ''}
+    </dl>
+    ${dailyChart(days, now)}
+    ${calendarChart(days, now)}
+    ${habitTable()}`;
+}
+
+function dailyChart(days, now) {
+  const dates = Array.from({ length: 28 }, (_, i) => D.addDays(now, i - 27));
+  const at = (d) => days[d] || { tasks: 0, habits: 0 };
+  const most = Math.max(4, ...dates.map((d) => at(d).tasks + at(d).habits));
+  const top = Math.ceil(most / 2) * 2;
+  return `<section class="chart"><div class="chart-head"><h2>Finished each day, last 4 weeks</h2>
+      <p class="legend"><span><i class="k-tasks"></i>Tasks</span><span><i class="k-habits"></i>Habits</span></p></div>
+    <div class="bars"><div class="axis" aria-hidden="true"><span>${top}</span><span>${top / 2}</span><span>0</span></div>
+      <ol>${dates.map((d) => {
+        const { tasks, habits } = at(d);
+        return `<li tabindex="0" data-tip="${esc(`${D.fmtDow(d)} ${D.fmtShort(d)}: ${plural(tasks, 'task')}, ${plural(habits, 'habit')}`)}" aria-label="${esc(`${D.fmtLong(d)}: ${plural(tasks, 'task')}, ${plural(habits, 'habit')}`)}">
+          <span class="stack">${habits ? `<b class="k-habits" style="height:${(habits / top) * 100}%"></b>` : ''}${tasks ? `<b class="k-tasks" style="height:${(tasks / top) * 100}%"></b>` : ''}</span>
+          ${D.weekday(d) === 1 ? `<small>${D.fmtShort(d)}</small>` : ''}</li>`;
+      }).join('')}</ol></div>
+    <details><summary>Show as a table</summary><table><thead><tr><th>Day</th><th>Tasks</th><th>Habits</th></tr></thead><tbody>${[...dates].reverse().map((d) => `<tr><td>${D.fmtDow(d)} ${D.fmtShort(d)}</td><td>${at(d).tasks}</td><td>${at(d).habits}</td></tr>`).join('')}</tbody></table></details></section>`;
+}
+
+function calendarChart(days, now) {
+  const weeks = 26;
+  const first = D.addDays(D.weekStart(now), -7 * (weeks - 1));
+  const level = (n) => (n === 0 ? 0 : n < 3 ? 1 : n < 6 ? 2 : n < 9 ? 3 : 4);
+  let active = 0;
+  const cells = Array.from({ length: weeks * 7 }, (_, i) => {
+    const d = D.addDays(first, i);
+    if (d > now) return '<i class="future"></i>';
+    const n = days[d] ? days[d].tasks + days[d].habits : 0;
+    if (n) active++;
+    return `<i class="l${level(n)}" data-tip="${D.fmtDow(d)} ${D.fmtShort(d)}: ${n} finished"></i>`;
+  }).join('');
+  return `<section class="chart"><div class="chart-head"><h2>The last 6 months</h2>
+      <p class="legend">Fewer <i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i> More</p></div>
+    <div class="year" role="img" aria-label="Something was finished on ${plural(active, 'day')} in the last 6 months">${cells}</div></section>`;
+}
+
+function habitTable() {
+  const rows = S.state.habits.map((h) => ({ h, n: S.streak(h), best: S.bestStreak(h), rate: S.habitRate(h) })).sort((a, b) => b.n - a.n || b.rate.pct - a.rate.pct);
+  if (!rows.length) return '';
+  return `<section><h2>Habit by habit</h2><div class="scroll"><table class="by-habit"><thead><tr><th>Habit</th><th>In a row</th><th>Best</th><th>Kept in the last 4 weeks</th></tr></thead>
+    <tbody>${rows.map(({ h, n, best, rate }) => `<tr><th scope="row">${picture(iconFor(h))}<span>${esc(h.name)}</span></th><td>${n}</td><td>${best}</td>
+      <td>${rate.due ? `<span class="meter" aria-hidden="true"><i style="width:${rate.pct}%"></i></span>${rate.pct}%` : 'Just started'}</td></tr>`).join('')}</tbody></table></div></section>`;
+}
+
+// One small label that follows whichever bar or square is pointed at, tapped or focused
+const tip = document.createElement('div');
+tip.id = 'tip';
+document.body.append(tip);
+function showTip(e) {
+  const el = e.target.closest?.('[data-tip]');
+  tip.className = el ? 'show' : '';
+  if (!el) return;
+  tip.textContent = el.dataset.tip;
+  const b = el.getBoundingClientRect();
+  const half = tip.offsetWidth / 2;
+  tip.style.left = `${Math.min(Math.max(b.left + b.width / 2, half + 8), innerWidth - half - 8)}px`;
+  tip.style.top = `${(el.querySelector('.stack b:last-child')?.getBoundingClientRect() || b).top - 8}px`;
+}
+document.addEventListener('pointerover', showTip);
+document.addEventListener('focusin', showTip);
+addEventListener('scroll', () => { tip.className = ''; }, { passive: true });
 
 // ---------- The week as a ladder on its side ----------
 
@@ -331,7 +459,7 @@ function climb() {
 
 // ---------- Render ----------
 
-const RENDER = { day: dayView, week: weekView, month: monthView, habits: habitsView, goals: goalsView };
+const RENDER = { day: dayView, week: weekView, month: monthView, habits: habitsView, goals: goalsView, streaks: streaksView };
 
 let renderLater = false;
 function render() {
@@ -341,13 +469,13 @@ function render() {
   const typingIn = document.activeElement?.closest?.('form.step')?.dataset.goal;
   const active = document.activeElement?.closest?.('#view [data-act], #headline [data-act]');
   const refocus = active && { ...active.dataset };
-  document.documentElement.dataset.theme = S.state.theme;
+  document.documentElement.dataset.theme = S.state.theme === 'device' ? 'auto' : S.state.theme;
   document.title = ui.view === 'day' ? 'Ladder' : `${VIEWS[ui.view]} | Ladder`;
   $('#nav').innerHTML = Object.entries(VIEWS)
-    .map(([k, label]) => `<a href="#${k}" ${k === ui.view ? 'aria-current="page"' : ''}>${label}</a>`).join('');
+    .map(([k, label]) => `<a href="#${k}" ${k === ui.view ? 'aria-current="page"' : ''}>${picture(NAV_ICONS[k])}<span>${label}</span></a>`).join('');
   $('#climb').hidden = ui.view !== 'day'; // the other pages show their own dates
   $('#climb').innerHTML = climb();
-  $('#quick').hidden = ['habits', 'goals'].includes(ui.view);
+  $('#quick').hidden = ['habits', 'goals', 'streaks'].includes(ui.view);
   $('#view').className = `view-${ui.view}`;
   // Every page starts with its own heading, which sits beside the quick-add box
   const page = RENDER[ui.view]();
@@ -418,6 +546,7 @@ function openDialog(title, body, { submit = 'Save', remove, onSave }) {
     <footer>${remove ? `<button type="button" class="danger" data-act="${remove.act}" data-id="${esc(remove.id)}">Delete</button>` : ''}
       <span></span><button type="button" class="quiet" data-act="close">Cancel</button>${submit ? `<button type="submit" class="primary">${submit}</button>` : ''}</footer>
   </form>`;
+  dialog.className = '';
   dialog.setAttribute('aria-labelledby', 'dlg-title');
   onSubmit = onSave;
   dialog.showModal();
@@ -438,10 +567,84 @@ const options = (pairs, value) => pairs.map(([v, l]) => `<option value="${esc(v)
 const goalSelect = (value) => S.state.goals.length
   ? field('Goal', `<select name="goalId">${options([['', 'No goal'], ...S.state.goals.map((g) => [g.id, g.title])], value)}</select>`) : '';
 
+const pictureField = (item, fallback) => `<details class="choose-picture"><summary>${picture(iconFor(item, fallback))}<span>Change picture</span></summary>
+  <div>${[['', 'Choose for me'], ...Object.keys(ICONS).filter((n) => n !== 'plus').map((n) => [n, n.replaceAll('-', ' ')])].map(([n, label]) => `<label title="${label}"><input type="radio" name="icon" value="${n}" ${n === (item.icon || '') ? 'checked' : ''}><span>${n ? picture(n) : 'Auto'}</span><b class="sr">${label}</b></label>`).join('')}</div></details>`;
+dialog.addEventListener('change', (e) => {
+  if (e.target.name !== 'icon') return;
+  const text = e.target.form.elements.title || e.target.form.elements.name;
+  $('.choose-picture summary svg', dialog).outerHTML = picture(iconFor({ icon: e.target.value, title: text?.value }));
+});
+
+// ---------- Ready-made picker ----------
+
+const KINDS = {
+  task: { title: 'Add to your plan', own: 'Write my own task', one: 'task' },
+  habit: { title: 'Add habits', own: 'Write my own habit', one: 'habit' },
+  goal: { title: 'Add a goal', own: 'Write my own goal', one: 'goal' },
+};
+let pick = null;
+
+function pickerDialog(kind, place = {}, cat) {
+  const mine = kind === 'task' ? usedBefore().slice(0, 12) : [];
+  const cats = [...(mine.length > 2 ? [{ id: 'mine', name: 'Used before', icon: 'clock-counter-clockwise', task: mine }] : []), ...LIBRARY];
+  pick = { kind, place, cats, cat: cat || cats[0].id, chosen: new Map() };
+  openDialog(KINDS[kind].title, `<div class="cats" role="group" aria-label="Categories"></div><div class="choices"></div>
+    <button type="button" class="own" data-act="own">${picture('note-pencil')}<span>${KINDS[kind].own}</span></button>`, {
+    submit: 'Add',
+    onSave() {
+      if (!pick.chosen.size) return `Tap a ${KINDS[kind].one} to choose it, or write your own.`;
+      addChosen();
+      return '';
+    },
+  });
+  dialog.classList.add('wide-dialog');
+  drawPicker();
+  $('.cats [aria-pressed="true"]', dialog).scrollIntoView({ block: 'nearest', inline: 'center' });
+}
+
+function drawPicker() {
+  const { kind, cats, cat, chosen } = pick;
+  const have = new Set((kind === 'habit' ? S.state.habits.map((h) => h.name) : kind === 'goal' ? S.state.goals.map((g) => g.title) : []).map((x) => x.toLowerCase()));
+  const focused = document.activeElement?.dataset;
+  const key = focused?.cat || focused?.text;
+  const scroll = $('.cats', dialog).scrollLeft;
+  $('.cats', dialog).innerHTML = cats.map((c) => `<button type="button" data-act="pick-cat" data-cat="${c.id}" aria-pressed="${c.id === cat}">${picture(c.icon)}<span>${esc(c.name)}</span></button>`).join('');
+  $('.cats', dialog).scrollLeft = scroll;
+  $('.choices', dialog).innerHTML = cats.find((c) => c.id === cat)[kind].map((x) => {
+    const added = have.has(x.text.toLowerCase());
+    return `<button type="button" data-act="pick-one" data-text="${esc(x.text)}" aria-pressed="${chosen.has(x.text)}" ${added ? 'disabled' : ''}>${picture(iconFor({ title: x.text, icon: x.icon }))}<span>${esc(x.text)}</span>
+      <small>${added ? 'Already added' : x.steps ? `${x.steps.length} steps included` : ''}</small></button>`;
+  }).join('');
+  $('footer .primary', dialog).textContent = chosen.size ? `Add ${plural(chosen.size, KINDS[kind].one)}` : 'Add';
+  $('.error', dialog).textContent = '';
+  if (key) [...dialog.querySelectorAll('[data-cat], [data-text]')].find((b) => (b.dataset.cat || b.dataset.text) === key)?.focus({ preventScroll: true });
+}
+
+function addChosen() {
+  const { kind, place, chosen } = pick;
+  const before = S.snapshot();
+  const all = [...chosen.values()];
+  let start = place.time ? D.toMinutes(place.time) : null;
+  for (const x of all) {
+    if (kind === 'habit') S.state.habits.push(S.makeHabit({ name: x.text, icon: x.icon }));
+    if (kind === 'goal') {
+      const g = S.makeGoal({ title: x.text, icon: x.icon });
+      S.state.goals.push(g);
+      for (const step of x.steps) S.state.tasks.push(S.makeTask({ title: step, scope: 'none', goalId: g.id }));
+    }
+    if (kind === 'task') {
+      S.state.tasks.push(S.makeTask({ title: x.text, icon: x.icon, dur: x.dur, scope: place.scope || 'day', date: place.date || ui.date, time: start === null ? null : D.toTime(start) }));
+      if (start !== null) start = Math.min(start + x.dur, 23 * 60 + 30); // one after another
+    }
+  }
+  toast(all.length === 1 ? `Added “${all[0].text}”` : `Added ${plural(all.length, KINDS[kind].one)}`, before);
+}
+
 function taskDialog(t, isNew) {
   const durations = [...new Set([15, 30, 45, 60, 90, 120, 180, 240, t.dur])].sort((a, b) => a - b);
   openDialog(isNew ? 'New note' : 'Edit note', `
     ${field('What needs doing', `<input name="title" value="${isNew ? '' : esc(t.title)}" maxlength="300" required autofocus>`)}
+    ${pictureField(isNew ? {} : t)}
     <fieldset class="swatches"><legend>Note colour</legend>${S.COLORS.map((c) => `<label title="${COLOR_NAMES[c]}"><input type="radio" name="color" value="${c}" ${c === t.color ? 'checked' : ''}><span class="${c}"><b class="sr">${COLOR_NAMES[c]}</b></span></label>`).join('')}</fieldset>
     <div class="row">
       ${field('Plan it for', `<select name="scope">${options([['day', 'A day'], ['week', 'Some time in a week'], ['month', 'Some time in a month'], ['none', 'No date yet']], t.scope)}</select>`)}
@@ -482,6 +685,7 @@ function habitDialog(h) {
   const cur = h || S.makeHabit();
   openDialog(h ? 'Edit habit' : 'New habit', `
     ${field('Habit', `<input name="name" value="${h ? esc(h.name) : ''}" maxlength="120" placeholder="Read for ten minutes" autofocus>`)}
+    ${pictureField(h || {})}
     <fieldset class="days"><legend>Which days</legend>${DOW.map(([n, l]) => `<label><input type="checkbox" name="days" value="${n}" ${cur.days.includes(n) ? 'checked' : ''}><span>${l}</span></label>`).join('')}</fieldset>
     ${goalSelect(cur.goalId)}`, {
     submit: h ? 'Save' : 'Add habit',
@@ -490,7 +694,7 @@ function habitDialog(h) {
       const days = data.getAll('days').map(Number);
       if (!data.get('name').trim()) return 'Give the habit a name.';
       if (!days.length) return 'Pick at least one day.';
-      const next = S.makeHabit({ ...cur, name: data.get('name'), days, goalId: data.get('goalId') });
+      const next = S.makeHabit({ ...cur, name: data.get('name'), icon: data.get('icon'), days, goalId: data.get('goalId') });
       // Look it up again: a sync may have replaced it while this was open
       const now = h && S.state.habits.find((x) => x.id === h.id);
       if (now) Object.assign(now, next, { log: now.log }); else S.state.habits.push(next);
@@ -502,6 +706,7 @@ function habitDialog(h) {
 function goalDialog(g) {
   openDialog(g ? 'Edit goal' : 'New goal', `
     ${field('Goal', `<input name="title" value="${esc(g?.title)}" maxlength="200" placeholder="Run a half marathon" autofocus>`)}
+    ${pictureField(g || {}, 'target')}
     ${field('Why it matters to you (optional)', `<textarea name="why" rows="2" maxlength="600">${esc(g?.why)}</textarea>`)}
     ${field('Reach it by (optional)', `<input type="date" name="due" value="${g?.due || ''}">`)}`, {
     submit: g ? 'Save' : 'Add goal',
@@ -518,7 +723,7 @@ function goalDialog(g) {
 
 function settingsDialog() {
   openDialog('Settings and backup', `
-    ${field('Appearance', `<select name="theme">${options([['auto', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']], S.state.theme)}</select>`)}
+    ${field('Appearance', `<select name="theme">${options([['light', 'White'], ['dark', 'Black'], ['device', 'Match my device']], S.state.theme)}</select>`)}
     ${field('When I finish something', `<select name="cheer">${options([['full', 'Celebrate with confetti'], ['small', 'Just a short message']], S.state.cheer)}</select>`)}
     <label class="tick"><input type="checkbox" name="sound" ${S.state.sound ? 'checked' : ''}> Play a short chime too</label>
     <h3>Backup</h3>
@@ -694,7 +899,9 @@ function dayMoment() {
   const now = D.today();
   const day = S.dayProgress(now);
   const tasks = S.tasksFor('day', now);
-  const kind = day.total > 1 && day.done === day.total ? 'perfect' : tasks.length > 1 && tasks.every((t) => t.done) ? 'tasks' : '';
+  const first = S.finished()[now];
+  const medal = first && first.tasks + first.habits === 1 && MEDALS.includes(S.wins().row);
+  const kind = medal ? 'medal' : day.total > 1 && day.done === day.total ? 'perfect' : tasks.length > 1 && tasks.every((t) => t.done) ? 'tasks' : '';
   if (!kind) return false;
   const KEY = 'ladder.cheered';
   let seen = {};
@@ -715,12 +922,13 @@ function bigMoment(kind, goal) {
     perfect: ['You finished everything today', 'Every task and every habit. Enjoy the view from the top.'],
     tasks: ['All of today’s tasks are done', left ? `${plural(left, 'habit')} left for a perfect day.` : 'Nothing left on your list.'],
     goal: ['You reached your goal', goal?.title],
+    medal: [`${row} days in a row`, `You earned your ${row}-day medal. See it on the Streaks page.`],
   }[kind];
   if (S.state.cheer !== 'full') { toast(`${title}. ${line}`); return; }
   const facts = [
     kind === 'goal' ? S.goalSteps(goal.id).filter((t) => t.done).length && `${plural(S.goalSteps(goal.id).filter((t) => t.done).length, 'step')} finished` : `${plural(day.done, 'thing')} finished today`,
     week && `${week} this week`,
-    row > 1 && `${row} days in a row`,
+    row > 1 && kind !== 'medal' && `${row} days in a row`,
   ].filter(Boolean);
   const rungs = 7;
   const box = $('#cheer');
@@ -764,22 +972,35 @@ const ACTIONS = {
     if (t?.done) cheerTask(t, from);
   },
   edit: ({ id }) => { const t = S.getTask(id); if (dialog.open) dialog.close(); if (t) taskDialog(t, false); },
-  'add-at': ({ time }) => newTask({ time }),
-  'add-on': ({ scope, date }) => newTask({ scope, date }),
+  'add-at': ({ time }) => pickerDialog('task', { scope: 'day', date: ui.date, time }),
+  'add-on': ({ scope, date }) => pickerDialog('task', { scope, date }),
+  browse: ({ kind, cat }) => pickerDialog(kind, {}, cat),
+  'pick-cat': ({ cat }) => { pick.cat = cat; drawPicker(); },
+  'pick-one': ({ text }) => {
+    if (pick.chosen.has(text)) pick.chosen.delete(text);
+    else pick.chosen.set(text, pick.cats.find((c) => c.id === pick.cat)[pick.kind].find((x) => x.text === text));
+    drawPicker();
+  },
+  own: () => {
+    const { kind, place } = pick;
+    dialog.close();
+    if (kind === 'task') newTask(place); else if (kind === 'habit') habitDialog(); else goalDialog();
+  },
+  'quick-pick': ({ text, dur, date }) => withUndo(`Added “${text}”`, () => S.state.tasks.push(S.makeTask({ title: text, dur, date }))),
   'delete-task': ({ id }) => withUndo('Task deleted', () => S.removeTask(id)),
   carry: () => withUndo('Moved to now', () => S.carryForward()),
   'review-late': lateDialog,
   habit: ({ id, date }, el) => {
-    const from = middle(el.querySelector('i') || el);
+    const from = middle(el.querySelector('.pic') || el);
     S.toggleHabit(id, date);
     commit();
     const h = S.state.habits.find((x) => x.id === id);
     if (h?.log[date]) cheerHabit(h, date, from);
   },
-  'new-habit': () => habitDialog(),
+  'new-habit': () => pickerDialog('habit'),
   'edit-habit': ({ id }) => habitDialog(S.state.habits.find((h) => h.id === id)),
   'delete-habit': ({ id }) => withUndo('Habit deleted', () => { S.state.habits = S.state.habits.filter((h) => h.id !== id); }),
-  'new-goal': () => goalDialog(),
+  'new-goal': () => pickerDialog('goal'),
   'edit-goal': ({ id }) => goalDialog(S.state.goals.find((g) => g.id === id)),
   'goal-done': ({ id }) => { const g = S.state.goals.find((x) => x.id === id); g.done = !g.done; commit(); if (g.done) bigMoment('goal', g); },
   'delete-goal': ({ id }) => withUndo('Goal deleted. Its steps are kept as tasks.', () => S.removeGoal(id)),
@@ -837,7 +1058,7 @@ document.addEventListener('keydown', (e) => {
   const key = e.key.toLowerCase();
   if (key === 'n') {
     e.preventDefault();
-    if ($('#quick').hidden) newTask({ date: D.today() }); else $('#quick-input').focus();
+    if ($('#quick').hidden) pickerDialog('task', { scope: 'day', date: D.today() }); else $('#quick-input').focus();
   } else if (key === 't') location.hash = '#day';
   else if (key === 'd' || key === 'w' || key === 'm') {
     location.hash = link({ d: 'day', w: 'week', m: 'month' }[key], ui.date);

@@ -5,6 +5,8 @@ import { parseTask } from '../js/parse.js';
 import * as S from '../js/store.js';
 import * as M from '../js/merge.js';
 import * as G from '../js/google.js';
+import { iconFor, LIBRARY } from '../js/library.js';
+import { ICONS } from '../js/icons.js';
 
 const now = '2026-12-28'; // a Monday
 const p = (s, date) => parseTask(s, { now, date });
@@ -190,8 +192,8 @@ test('wins: this week and days in a row count tasks and habits', () => {
     tasks: [{ id: 'a', done: true, doneOn: '2026-12-28' }, { id: 'b', done: true, doneOn: '2026-12-26' }, { id: 'c' }],
     habits: [{ id: 'h', log: { '2026-12-27': 1, '2026-12-28': 1, '2026-12-24': 1 } }],
   });
-  assert.deepEqual(S.wins('2026-12-28'), { week: 2, row: 3 });
-  assert.deepEqual(S.wins('2026-12-29'), { week: 2, row: 3 }); // nothing yet today: still alive
+  assert.deepEqual(S.wins('2026-12-28'), { row: 3, best: 3, week: 2, lastWeek: 3, total: 5 });
+  assert.equal(S.wins('2026-12-29').row, 3); // nothing yet today: still alive
   assert.equal(S.wins('2026-12-30').row, 0);
 });
 
@@ -199,4 +201,35 @@ test('celebration and theme choices stay on the device', () => {
   S.replaceState({ theme: 'dark', cheer: 'small', sound: true });
   S.replaceState({ tasks: [], ...S.prefs() });
   assert.deepEqual(S.prefs(), { theme: 'dark', cheer: 'small', sound: true });
+});
+
+test('library: every ready-made item has a picture and its texts are unique', () => {
+  for (const c of LIBRARY) {
+    assert.ok(ICONS[c.icon], c.icon);
+    for (const kind of ['habit', 'task', 'goal']) {
+      assert.ok(c[kind].length >= 2, `${c.id} ${kind}`);
+      assert.equal(new Set(c[kind].map((x) => x.text)).size, c[kind].length);
+      for (const x of c[kind]) assert.ok(ICONS[x.icon] && x.text, `${c.id}: ${x.icon} ${x.text}`);
+    }
+    for (const g of c.goal) assert.ok(g.steps.length >= 3 && g.steps.every(Boolean));
+  }
+});
+
+test('library: typed text gets a fitting picture, and a chosen one wins', () => {
+  const words = { 'Take tablet after dinner': 'pill', 'Morning 5km walk': 'person-simple-walk', 'Solve LeetCode 12': 'code', 'Buy bread': 'shopping-cart', Xyz: 'check-circle' };
+  for (const [title, icon] of Object.entries(words)) assert.equal(iconFor({ title }), icon, title);
+  assert.equal(iconFor({ title: 'Morning walk', icon: 'dog' }), 'dog');
+  assert.equal(iconFor({ title: 'Xyz', icon: 'not-real' }), 'check-circle');
+  assert.equal(S.makeTask({ icon: '"><script>' }).icon, '');
+});
+
+test('longest habit streak survives a later miss and skips rest days', () => {
+  const h = S.makeHabit({ days: [1, 3, 5], created: '2026-12-01', log: { '2026-12-14': 1, '2026-12-16': 1, '2026-12-18': 1, '2026-12-23': 1 } });
+  assert.equal(S.bestStreak(h, '2026-12-28'), 3);
+  assert.equal(S.bestStreak(S.makeHabit({}), now), 0);
+});
+
+test('white is the default look', () => {
+  S.replaceState({ theme: 'auto' });
+  assert.equal(S.state.theme, 'light');
 });

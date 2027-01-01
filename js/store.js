@@ -5,12 +5,14 @@ import {
 
 const KEY = 'ladder.v1';
 const OLD_KEY = 'dayrung.v1'; // the app's first name; plans saved then are carried over
+const LIGHT = ['yellow', 'pink', 'green']; // new notes start in the white shades
 export const COLORS = ['yellow', 'pink', 'green', 'blue', 'orange', 'lilac'];
 const SCOPES = ['day', 'week', 'month', 'none'];
 const REPEATS = ['none', 'daily', 'weekdays', 'weekly', 'monthly'];
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const str = (v, max = 2000) => (typeof v === 'string' ? v.slice(0, max) : '');
+const iconName = (v) => (/^[a-z-]{1,40}$/.test(v || '') ? v : ''); // empty means: guess it from the words
 const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
 
 /** A steady number from an id, for note colour and tilt. */
@@ -24,7 +26,8 @@ export function makeTask(t = {}) {
   const repeat = isDay && REPEATS.includes(t.repeat) ? t.repeat : 'none';
   return {
     id,
-    color: COLORS.includes(t.color) ? t.color : COLORS[hash(id) % COLORS.length],
+    color: COLORS.includes(t.color) ? t.color : LIGHT[hash(id) % LIGHT.length],
+    icon: iconName(t.icon),
     title: str(t.title, 300).trim() || 'Untitled',
     notes: str(t.notes),
     scope,
@@ -48,6 +51,7 @@ export function makeHabit(h = {}) {
   return {
     id: str(h.id, 40) || uid(),
     name: str(h.name, 120).trim() || 'Untitled habit',
+    icon: iconName(h.icon),
     days: days.length ? days : [0, 1, 2, 3, 4, 5, 6],
     goalId: str(h.goalId, 40) || null,
     created: isISO(h.created) ? h.created : today(),
@@ -58,6 +62,7 @@ export function makeHabit(h = {}) {
 export const makeGoal = (g = {}) => ({
   id: str(g.id, 40) || uid(),
   title: str(g.title, 200).trim() || 'Untitled goal',
+  icon: iconName(g.icon),
   why: str(g.why, 600),
   due: isISO(g.due) ? g.due : null,
   done: !!g.done,
@@ -70,7 +75,7 @@ export function normalise(raw) {
     tasks: list(r.tasks).map(makeTask),
     habits: list(r.habits).map(makeHabit),
     goals: list(r.goals).map(makeGoal),
-    theme: ['light', 'dark'].includes(r.theme) ? r.theme : 'auto',
+    theme: ['light', 'dark', 'device'].includes(r.theme) ? r.theme : 'light', // white unless someone chooses otherwise
     cheer: r.cheer === 'small' ? 'small' : 'full',
     sound: r.sound === true,
   };
@@ -248,17 +253,66 @@ export function dayProgress(iso) {
   return { total: items.length, done: items.filter(Boolean).length };
 }
 
-/** Everything finished, by the day it was finished: this week's count and days in a row. */
-export function wins(now = today()) {
+/** What was finished on each day: { '2027-01-01': { tasks, habits } }. */
+export function finished(now = today()) {
   const days = {};
-  const add = (d) => { if (d && d <= now) days[d] = (days[d] || 0) + 1; };
-  for (const t of state.tasks) if (t.done) add(t.doneOn);
-  for (const h of state.habits) Object.keys(h.log).forEach(add);
+  const add = (d, kind) => {
+    if (!d || d > now) return;
+    days[d] ??= { tasks: 0, habits: 0 };
+    days[d][kind]++;
+  };
+  for (const t of state.tasks) if (t.done) add(t.doneOn, 'tasks');
+  for (const h of state.habits) for (const d of Object.keys(h.log)) add(d, 'habits');
+  return days;
+}
+
+/** Days in a row with something finished, and how the weeks compare. */
+export function wins(now = today()) {
+  const days = finished(now);
   const from = weekStart(now);
-  const week = Object.entries(days).reduce((n, [d, c]) => n + (d >= from ? c : 0), 0);
+  const sum = (a, b) => Object.entries(days).reduce((n, [d, c]) => n + (d >= a && d <= b ? c.tasks + c.habits : 0), 0);
   let row = 0;
   for (let d = days[now] ? now : addDays(now, -1); days[d]; d = addDays(d, -1)) row++;
-  return { week, row };
+  let best = 0;
+  let run = 0;
+  let last = null;
+  for (const d of Object.keys(days).sort()) {
+    run = last && addDays(last, 1) === d ? run + 1 : 1;
+    best = Math.max(best, run);
+    last = d;
+  }
+  return { row, best, week: sum(from, now), lastWeek: sum(addDays(from, -7), addDays(from, -1)), total: sum('0000', now) };
+}
+
+/** The longest a habit was ever kept without missing a scheduled day. */
+export function bestStreak(h, now = today()) {
+  const dates = Object.keys(h.log).sort();
+  if (!dates.length) return 0;
+  let best = 0;
+  let run = 0;
+  for (let d = dates[0]; d <= now; d = addDays(d, 1)) {
+    if (h.log[d]) best = Math.max(best, ++run);
+    else if (isDue(h, d) && d !== now) run = 0;
+  }
+  return best;
+}
+
+/** The weekday with the highest average over the last eight weeks, once there is enough to go on. */
+export function strongestDay(now = today()) {
+  const days = finished(now);
+  const from = addDays(now, -55);
+  const recent = Object.keys(days).filter((d) => d >= from);
+  if (recent.length < 10) return null;
+  const first = recent.sort()[0];
+  const sum = Array(7).fill(0);
+  const count = Array(7).fill(0);
+  for (let d = first; d <= now; d = addDays(d, 1)) {
+    count[weekday(d)]++;
+    if (days[d]) sum[weekday(d)] += days[d].tasks + days[d].habits;
+  }
+  const average = sum.map((n, i) => (count[i] ? n / count[i] : 0));
+  const day = average.indexOf(Math.max(...average));
+  return { day, average: Math.round(average[day]) };
 }
 
 export { weekStart, monthStart };

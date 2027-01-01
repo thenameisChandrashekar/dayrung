@@ -13,6 +13,8 @@ Tasks are sticky notes, each day is a rung, and your goals are at the top.
 - **Quick add:** type `Gym tomorrow 7am for 45 min`, `Pay rent 5 jan`, `Team sync every tuesday 10am` or `Finish report this week`. Add `!` for important.
 - **Repeating tasks:** every day, weekday, week or month.
 - **Unfinished work:** move it all to the current day, week or month in one click.
+- **Ready-made:** 12 categories of habits, tasks and goals with pictures. Tap to add, or write your own and it gets a fitting picture.
+- **Streaks:** days in a row, medals, daily and six-month charts, and how well each habit is kept.
 - **Habits:** choose the days, tick them off, and see streaks and the last 12 weeks.
 - **Goals:** break a goal into steps. Every finished step lights a rung.
 - **Celebrations:** finished notes turn green with a stamp and confetti, and clearing the day gets a full-screen moment. Tone it down or add a chime in **Settings**.
@@ -54,6 +56,8 @@ npm test    # needs Node 20 or later
 | `js/merge.js` | Combines changes from several devices |
 | `js/cloud.js` | Sign-in and backup to Firebase |
 | `js/vendor/firebase.js` | Firebase 13.5.1 (Apache-2.0), auth and Firestore Lite only |
+| `js/library.js` | Ready-made items, and matching words to pictures |
+| `js/icons.js` | Pictures: Phosphor Icons, duotone (MIT) |
 | `js/app.js` | Screens and interaction |
 | `sw.js` | Offline support |
 
