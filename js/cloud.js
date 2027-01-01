@@ -91,9 +91,9 @@ function claimDevice(uid) {
   if (meta.uid === uid) return;
   if (meta.uid) {
     localStorage.setItem(`ladder.aside.${meta.uid}`, JSON.stringify({ meta, state: S.state }));
-    const { theme } = S.state;
+    const prefs = S.prefs();
     const aside = JSON.parse(localStorage.getItem(`ladder.aside.${uid}`) || 'null');
-    S.replaceState(aside ? aside.state : { theme });
+    S.replaceState({ ...(aside ? aside.state : {}), ...prefs });
     localStorage.removeItem(`ladder.aside.${uid}`);
     writeMeta(aside ? aside.meta : { uid, cursor: 0, shadow: {} });
   } else writeMeta({ uid, cursor: 0, shadow: {} });
@@ -154,7 +154,7 @@ async function syncOnce(uid) {
   const before = toRecords(S.state);
   const merged = applyRemote(before, meta.shadow || {}, changes);
   if (canon(merged.local) !== canon(before)) {
-    S.replaceState({ ...fromRecords(merged.local), theme: S.state.theme });
+    S.replaceState({ ...fromRecords(merged.local), ...S.prefs() });
     if (!S.save()) throw new Error('This device could not save');
     onChange(true);
   }
@@ -225,7 +225,7 @@ export async function signOut() {
   if (!(await sync()) || outgoing(toRecords(S.state), readMeta().shadow || {}).length) return false;
   await fb.signOut(auth);
   localStorage.removeItem(META);
-  S.replaceState({ theme: S.state.theme });
+  S.replaceState(S.prefs());
   S.save();
   account.user = null;
   setProfile(null);

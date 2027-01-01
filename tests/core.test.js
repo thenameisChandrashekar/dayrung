@@ -184,3 +184,19 @@ test('google login: browsers inside other apps are recognised', () => {
   assert.equal(G.inAppBrowser('Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 Chrome/140 Mobile Safari/537.36'), false);
   assert.equal(G.inAppBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605 Version/18.0 Mobile/15E148 Safari/604.1'), false);
 });
+
+test('wins: this week and days in a row count tasks and habits', () => {
+  S.replaceState({
+    tasks: [{ id: 'a', done: true, doneOn: '2026-12-28' }, { id: 'b', done: true, doneOn: '2026-12-26' }, { id: 'c' }],
+    habits: [{ id: 'h', log: { '2026-12-27': 1, '2026-12-28': 1, '2026-12-24': 1 } }],
+  });
+  assert.deepEqual(S.wins('2026-12-28'), { week: 2, row: 3 });
+  assert.deepEqual(S.wins('2026-12-29'), { week: 2, row: 3 }); // nothing yet today: still alive
+  assert.equal(S.wins('2026-12-30').row, 0);
+});
+
+test('celebration and theme choices stay on the device', () => {
+  S.replaceState({ theme: 'dark', cheer: 'small', sound: true });
+  S.replaceState({ tasks: [], ...S.prefs() });
+  assert.deepEqual(S.prefs(), { theme: 'dark', cheer: 'small', sound: true });
+});

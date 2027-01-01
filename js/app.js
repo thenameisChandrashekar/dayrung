@@ -3,6 +3,7 @@ import * as S from './store.js';
 import { parseTask } from './parse.js';
 import * as Cloud from './cloud.js';
 import { inAppBrowser } from './google.js';
+import { buzz, chime, confetti } from './cheer.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -11,6 +12,8 @@ const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 const HOUR = 56; // height of one hour on the ladder, in px
 const VIEWS = { day: 'Day', week: 'Week', month: 'Month', habits: 'Habits', goals: 'Goals' };
 const REPEAT = { none: 'Does not repeat', daily: 'Every day', weekdays: 'Every weekday', weekly: 'Every week', monthly: 'Every month' };
+// Notes are stored under their first colour names; these are the shades people see
+const COLOR_NAMES = { yellow: 'White', pink: 'Mint', green: 'Sage', orange: 'Grey', blue: 'Black', lilac: 'Forest' };
 const DOW = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
 
 let drag = null; // the note being dragged
@@ -119,6 +122,22 @@ function habitTicks(iso) {
   }).join('')}</ul>`;
 }
 
+// ---------- Progress: the day as a climb ----------
+
+const FLAG = '<svg viewBox="0 0 20 24" aria-hidden="true"><path d="M4 23V2"/><path class="cloth" d="M4 3h13l-4 4.5 4 4.5H4z"/></svg>';
+
+function progress(iso) {
+  const { done, total } = S.dayProgress(iso);
+  if (!total || iso > D.today()) return '';
+  const { week, row } = S.wins();
+  const left = total - done;
+  const text = !left ? 'You reached the top' : done ? `${done} of ${total} done, ${left} to go` : `${plural(total, 'rung')} to climb`;
+  const facts = [row > 1 && `${row} days in a row`, week && `${week} finished this week`].filter(Boolean);
+  return `<section class="progress ${left ? '' : 'top-reached'}" aria-label="Progress">
+    <div class="track" aria-hidden="true">${Array.from({ length: total }, (_, i) => `<i class="${i < done ? 'lit' : ''}"></i>`).join('')}${FLAG}</div>
+    <p><b>${text}</b>${facts.length ? `<span>${facts.join(', ')}</span>` : ''}</p></section>`;
+}
+
 // ---------- Day ----------
 
 function dayView() {
@@ -138,6 +157,7 @@ function dayView() {
   ].filter(Boolean).join(', ');
 
   return `${header(D.fmtLong(iso), sub, D.addDays(iso, -1), D.addDays(iso, 1), isToday)}
+    ${progress(iso)}
     ${isToday ? lateBanner() : ''}
     <div class="day">
       <div class="day-side">
@@ -304,7 +324,7 @@ function climb() {
   return `<ol>${D.weekDays(ui.date).map((d) => {
     const p = S.dayProgress(d);
     const pct = p.total ? (p.done / p.total) * 100 : 0;
-    return `<li class="${d === now ? 'is-today' : ''}"><a href="${link('day', d)}" ${d === ui.date ? 'aria-current="date"' : ''} aria-label="${D.fmtLong(d)}, ${p.done} of ${p.total} done">
+    return `<li class="${d === now ? 'is-today' : ''} ${p.total && p.done === p.total ? 'full' : ''}"><a href="${link('day', d)}" ${d === ui.date ? 'aria-current="date"' : ''} aria-label="${D.fmtLong(d)}, ${p.done} of ${p.total} done">
       <span>${d === now ? '<em>Today</em>' : D.fmtDow(d)}</span><b>${Number(d.slice(8))}</b><i style="--p:${pct}%"></i></a></li>`;
   }).join('')}</ol>`;
 }
@@ -422,7 +442,7 @@ function taskDialog(t, isNew) {
   const durations = [...new Set([15, 30, 45, 60, 90, 120, 180, 240, t.dur])].sort((a, b) => a - b);
   openDialog(isNew ? 'New note' : 'Edit note', `
     ${field('What needs doing', `<input name="title" value="${isNew ? '' : esc(t.title)}" maxlength="300" required autofocus>`)}
-    <fieldset class="swatches"><legend>Note colour</legend>${S.COLORS.map((c) => `<label title="${c}"><input type="radio" name="color" value="${c}" ${c === t.color ? 'checked' : ''}><span class="${c}"><b class="sr">${c}</b></span></label>`).join('')}</fieldset>
+    <fieldset class="swatches"><legend>Note colour</legend>${S.COLORS.map((c) => `<label title="${COLOR_NAMES[c]}"><input type="radio" name="color" value="${c}" ${c === t.color ? 'checked' : ''}><span class="${c}"><b class="sr">${COLOR_NAMES[c]}</b></span></label>`).join('')}</fieldset>
     <div class="row">
       ${field('Plan it for', `<select name="scope">${options([['day', 'A day'], ['week', 'Some time in a week'], ['month', 'Some time in a month'], ['none', 'No date yet']], t.scope)}</select>`)}
       ${field('Date', `<input type="date" name="date" value="${t.date || ui.date}">`, 'has-date')}
@@ -499,13 +519,19 @@ function goalDialog(g) {
 function settingsDialog() {
   openDialog('Settings and backup', `
     ${field('Appearance', `<select name="theme">${options([['auto', 'Match my device'], ['light', 'Light'], ['dark', 'Dark']], S.state.theme)}</select>`)}
+    ${field('When I finish something', `<select name="cheer">${options([['full', 'Celebrate with confetti'], ['small', 'Just a short message']], S.state.cheer)}</select>`)}
+    <label class="tick"><input type="checkbox" name="sound" ${S.state.sound ? 'checked' : ''}> Play a short chime too</label>
     <h3>Backup</h3>
     <p>${Cloud.account.user ? `Your notes are saved to ${esc(Cloud.account.user.email)}. A downloaded copy is optional.` : `Your notes are saved only in this browser. Clearing site data erases them.${Cloud.available ? ' Log in to keep them safe and use them on other devices.' : ' Download a backup now and then.'}`}</p>
     <div class="row"><button type="button" data-act="export">Download backup</button>
       <label class="file"><input type="file" accept="application/json,.json" id="import"><span>Restore a backup</span></label></div>
     <h3>Shortcuts</h3>
     <p><kbd>N</kbd> new task, <kbd>T</kbd> today, <kbd>D</kbd> day, <kbd>W</kbd> week, <kbd>M</kbd> month</p>`, {
-    onSave(data) { S.state.theme = data.get('theme'); },
+    onSave(data) {
+      S.state.theme = data.get('theme');
+      S.state.cheer = data.get('cheer');
+      S.state.sound = data.has('sound');
+    },
   });
   $('#import').addEventListener('change', restore);
 }
@@ -623,6 +649,101 @@ function lateDialog() {
   openDialog('Unfinished from earlier', `<ul class="notes">${late.map((t) => taskRow(t, { showDate: true })).join('')}</ul>`, { submit: '' });
 }
 
+// ---------- Celebrating ----------
+
+const middle = (el) => {
+  const b = el.getBoundingClientRect();
+  return [b.left + b.width / 2, b.top + b.height / 2];
+};
+const PRAISE = ['Done!', 'Nice work!', 'One rung higher!', 'Well done!', 'You did it!', 'That’s how it’s done!'];
+let praised = Math.floor(Math.random() * PRAISE.length);
+const praise = () => PRAISE[praised++ % PRAISE.length];
+const MILESTONES = [3, 7, 14, 21, 30, 50, 75, 100, 150, 200, 250, 300, 365];
+
+function burst([x, y], count, power) {
+  buzz(count > 60 ? [30, 40, 60] : 25);
+  if (S.state.sound) chime(count > 60 ? 4 : 2);
+  if (S.state.cheer === 'full') confetti(x, y, count, { power });
+  const lit = document.querySelectorAll('.track .lit');
+  lit[lit.length - 1]?.classList.add('pop');
+}
+
+function cheerTask(t, from) {
+  const now = D.today();
+  document.querySelectorAll(`[data-drag="${CSS.escape(t.id)}"]`).forEach((el) => el.classList.add('just-done'));
+  burst(from, 55, 1);
+  if (t.scope === 'day' && t.date === now && dayMoment()) return;
+  const steps = t.goalId ? S.goalSteps(t.goalId) : [];
+  if (steps.length > 1 && steps.every((x) => x.done)) { toast(`${praise()} Every step of “${goalOf(t).title}” is finished.`); return; }
+  const tasks = S.tasksFor('day', now);
+  const done = tasks.filter((x) => x.done).length;
+  toast(t.scope === 'day' && t.date === now ? `${praise()} ${done} of ${plural(tasks.length, 'task')} done today.` : `${praise()} “${t.title}” is finished.`);
+}
+
+function cheerHabit(h, date, from) {
+  const now = D.today();
+  const n = S.streak(h, now);
+  const milestone = date === now && MILESTONES.includes(n);
+  burst(from, milestone ? 110 : 28, milestone ? 1.2 : 0.75);
+  if (date === now && dayMoment()) return;
+  toast(milestone ? `${n} in a row for “${h.name}”. Keep it going!` : `${praise()} “${h.name}” is ticked off.`);
+}
+
+/** The whole day, or all its tasks, just got finished. Each is marked once a day. */
+function dayMoment() {
+  const now = D.today();
+  const day = S.dayProgress(now);
+  const tasks = S.tasksFor('day', now);
+  const kind = day.total > 1 && day.done === day.total ? 'perfect' : tasks.length > 1 && tasks.every((t) => t.done) ? 'tasks' : '';
+  if (!kind) return false;
+  const KEY = 'ladder.cheered';
+  let seen = {};
+  try { seen = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { /* first time */ }
+  if (seen.date !== now) seen = { date: now };
+  if (seen[kind]) return false;
+  seen[kind] = true;
+  try { localStorage.setItem(KEY, JSON.stringify(seen)); } catch { /* it may show twice */ }
+  bigMoment(kind);
+  return true;
+}
+
+function bigMoment(kind, goal) {
+  const day = S.dayProgress(D.today());
+  const { week, row } = S.wins();
+  const left = day.total - day.done;
+  const [title, line] = {
+    perfect: ['You finished everything today', 'Every task and every habit. Enjoy the view from the top.'],
+    tasks: ['All of today’s tasks are done', left ? `${plural(left, 'habit')} left for a perfect day.` : 'Nothing left on your list.'],
+    goal: ['You reached your goal', goal?.title],
+  }[kind];
+  if (S.state.cheer !== 'full') { toast(`${title}. ${line}`); return; }
+  const facts = [
+    kind === 'goal' ? S.goalSteps(goal.id).filter((t) => t.done).length && `${plural(S.goalSteps(goal.id).filter((t) => t.done).length, 'step')} finished` : `${plural(day.done, 'thing')} finished today`,
+    week && `${week} this week`,
+    row > 1 && `${row} days in a row`,
+  ].filter(Boolean);
+  const rungs = 7;
+  const box = $('#cheer');
+  box.innerHTML = `<div class="summit">
+    <div class="tall" aria-hidden="true">${FLAG}<div>${Array.from({ length: rungs }, (_, i) => `<i style="--i:${rungs - 1 - i}"></i>`).join('')}</div></div>
+    <div><h2 id="cheer-title">${esc(title)}</h2><p>${esc(line)}</p>
+      <ul>${facts.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>
+      <button type="button" autofocus>${kind === 'goal' ? 'Back to my goals' : 'Back to my day'}</button></div></div>`;
+  $('button', box).onclick = () => box.close();
+  setTimeout(() => {
+    if (dialog.open || box.open) return;
+    $('#toast').className = '';
+    box.showModal();
+    if (S.state.sound) chime(5);
+    buzz([40, 60, 40, 60, 120]);
+    const w = innerWidth;
+    const h = innerHeight;
+    [[0.15, 0], [0.85, 250], [0.5, 550]].forEach(([x, wait]) => setTimeout(() => {
+      if (box.open) confetti(w * x, h * 0.75, 90, { host: box, power: Math.min(1.9, Math.max(1.2, h / 520)) });
+    }, wait + 350));
+  }, 650); // let the note get its stamp first
+}
+
 // ---------- Actions ----------
 
 function withUndo(message, fn) {
@@ -634,10 +755,13 @@ function withUndo(message, fn) {
 }
 
 const ACTIONS = {
-  toggle: ({ id }) => {
+  toggle: ({ id }, el) => {
+    const from = middle(el);
     S.toggleTask(id);
     if (dialog.open) dialog.close();
     commit();
+    const t = S.getTask(id);
+    if (t?.done) cheerTask(t, from);
   },
   edit: ({ id }) => { const t = S.getTask(id); if (dialog.open) dialog.close(); if (t) taskDialog(t, false); },
   'add-at': ({ time }) => newTask({ time }),
@@ -645,13 +769,19 @@ const ACTIONS = {
   'delete-task': ({ id }) => withUndo('Task deleted', () => S.removeTask(id)),
   carry: () => withUndo('Moved to now', () => S.carryForward()),
   'review-late': lateDialog,
-  habit: ({ id, date }) => { S.toggleHabit(id, date); commit(); },
+  habit: ({ id, date }, el) => {
+    const from = middle(el.querySelector('i') || el);
+    S.toggleHabit(id, date);
+    commit();
+    const h = S.state.habits.find((x) => x.id === id);
+    if (h?.log[date]) cheerHabit(h, date, from);
+  },
   'new-habit': () => habitDialog(),
   'edit-habit': ({ id }) => habitDialog(S.state.habits.find((h) => h.id === id)),
   'delete-habit': ({ id }) => withUndo('Habit deleted', () => { S.state.habits = S.state.habits.filter((h) => h.id !== id); }),
   'new-goal': () => goalDialog(),
   'edit-goal': ({ id }) => goalDialog(S.state.goals.find((g) => g.id === id)),
-  'goal-done': ({ id }) => { const g = S.state.goals.find((x) => x.id === id); g.done = !g.done; commit(); },
+  'goal-done': ({ id }) => { const g = S.state.goals.find((x) => x.id === id); g.done = !g.done; commit(); if (g.done) bigMoment('goal', g); },
   'delete-goal': ({ id }) => withUndo('Goal deleted. Its steps are kept as tasks.', () => S.removeGoal(id)),
   settings: settingsDialog,
   account: accountDialog,
@@ -684,7 +814,7 @@ const ACTIONS = {
 
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
-  if (el && !el.disabled) ACTIONS[el.dataset.act]?.(el.dataset);
+  if (el && !el.disabled) ACTIONS[el.dataset.act]?.(el.dataset, el);
 });
 
 document.addEventListener('submit', (e) => {
@@ -703,7 +833,7 @@ document.addEventListener('submit', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey || dialog.open || e.target.matches('input, textarea, select')) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || dialog.open || $('#cheer').open || e.target.matches('input, textarea, select')) return;
   const key = e.key.toLowerCase();
   if (key === 'n') {
     e.preventDefault();

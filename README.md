@@ -15,6 +15,7 @@ Tasks are sticky notes, each day is a rung, and your goals are at the top.
 - **Unfinished work:** move it all to the current day, week or month in one click.
 - **Habits:** choose the days, tick them off, and see streaks and the last 12 weeks.
 - **Goals:** break a goal into steps. Every finished step lights a rung.
+- **Celebrations:** finished notes turn green with a stamp and confetti, and clearing the day gets a full-screen moment. Tone it down or add a chime in **Settings**.
 - **Works offline** once opened, and can be installed on a phone or computer. Light and dark themes.
 
 ## Where your data lives

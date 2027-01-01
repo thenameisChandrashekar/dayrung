@@ -71,10 +71,14 @@ export function normalise(raw) {
     habits: list(r.habits).map(makeHabit),
     goals: list(r.goals).map(makeGoal),
     theme: ['light', 'dark'].includes(r.theme) ? r.theme : 'auto',
+    cheer: r.cheer === 'small' ? 'small' : 'full',
+    sound: r.sound === true,
   };
 }
 
 export let state = normalise({});
+/** Choices that belong to this device, not to the notes. */
+export const prefs = () => ({ theme: state.theme, cheer: state.cheer, sound: state.sound });
 export const replaceState = (raw) => { state = normalise(raw); };
 
 export function load() {
@@ -242,6 +246,19 @@ export function dayProgress(iso) {
     ...habitsFor(iso).map((h) => !!h.log[iso]),
   ];
   return { total: items.length, done: items.filter(Boolean).length };
+}
+
+/** Everything finished, by the day it was finished: this week's count and days in a row. */
+export function wins(now = today()) {
+  const days = {};
+  const add = (d) => { if (d && d <= now) days[d] = (days[d] || 0) + 1; };
+  for (const t of state.tasks) if (t.done) add(t.doneOn);
+  for (const h of state.habits) Object.keys(h.log).forEach(add);
+  const from = weekStart(now);
+  const week = Object.entries(days).reduce((n, [d, c]) => n + (d >= from ? c : 0), 0);
+  let row = 0;
+  for (let d = days[now] ? now : addDays(now, -1); days[d]; d = addDays(d, -1)) row++;
+  return { week, row };
 }
 
 export { weekStart, monthStart };
